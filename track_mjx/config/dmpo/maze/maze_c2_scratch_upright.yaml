@@ -1,0 +1,43 @@
+# @package _global_
+# From-scratch recurrent policy (no prior, no decoder) PLUS a dense upright
+# survival reward at weight 5e-4, forked from the torque pure-sparse from-
+# scratch arm, which cannot leave the ground: with torque actuators every
+# episode ends belly-up at a fixed early step with zero treats, and the nearest
+# treat is ~144 steps away, so the reward is unreachable inside the horizon,
+# leaving the critic uniformly zero and MPO with no advantage signal. The
+# upright term is capped at 1.0 per episode (5e-4 x 2000) against ~3.4
+# treats/episode for the grafted arm, so treats stay dominant once locomotion is
+# solved. NOT a clean control for the grafted arm any more: reward AND graft
+# both differ. Not warm-started from the pure-sparse arm: that checkpoint's
+# critic encodes everything-is-zero and its policy falls over at step 52.
+#
+# Variant of maze_c1_scratch_rnn: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=maze/<file name>
+defaults:
+  - maze_c1_scratch_rnn
+  - _self_
+
+env_config:
+  # SPARSE REGIME. The only reward is +1 the first time a treat is reached, so
+  # the undiscounted episode return IS the number of treats collected. It
+  # cannot be farmed: a collected treat is flagged in state.info['collected']
+  # and slid park_depth below the floor on the same step.
+  reward_terms:
+    # See the header for the justification; see _upright_reward in
+    # tasks/rodent/maze_forage_vision.py for the term's shape and why it must stay
+    # non-negative.
+    upright:
+      weight: 5.0e-4
+logging_config:
+  exp_name: maze_c2_scratch_upright
+  notes: "From-scratch recurrent policy (no prior, no decoder) PLUS a dense upright survival reward at weight 5e-4, forked from the torque pure-sparse from-scratch arm, which cannot leave the ground: with torque actuators every episode ends belly-up at a fixed early step with zero treats, and the nearest treat is ~144 steps away, so the reward is unreachable inside the horizon, leaving the critic uniformly zero and MPO with no advantage signal. The upright term is capped at 1.0 per episode (5e-4 x 2000) against ~3.4 treats/episode for the grafted arm, so treats stay dominant once locomotion is solved."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir, for two independent reasons: (1) an FF param tree
+# cannot be restored into a recurrent one (the entry point raises a named
+# ValueError), and (2) a reused dir's wandb_state.json would silently resume
+# this arm into the old arm's wandb run.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/maze_c2_scratch_upright

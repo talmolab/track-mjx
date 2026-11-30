@@ -1,0 +1,30 @@
+# @package _global_
+# residual_scale 5.0 -> 15.0. Direct test of tanh-saturation gradient death. At
+# r=5 the operating point is ||eps|| = 4.998 => ||raw|| = 21.5, so the radial
+# tanh sits at sech^2(4.29) = 7.5e-4 (a 1340x gradient collapse; PPO runs at
+# 1.8x). At r=15 the operating point becomes ||raw||/r = 1.43, sech^2 = 0.19:
+# the wall stops being a wall. If ||raw|| then grows to ~63 and ||eps||/r
+# returns to 0.9996, something other than the wall is actively driving the
+# policy outward.
+#
+# Variant of frozen_prior_vel08: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - frozen_prior_vel08
+  - _self_
+
+network_config:
+  residual_scale: 15.0
+train_config:
+  num_timesteps: 100_000_000
+logging_config:
+  exp_name: arm_g1_rscale15
+  notes: "residual_scale 5.0 -> 15.0. Direct test of tanh-saturation gradient death. At r=5 the operating point is ||eps|| = 4.998 => ||raw|| = 21.5, so the radial tanh sits at sech^2(4.29) = 7.5e-4 (a 1340x gradient collapse; PPO runs at 1.8x). At r=15 the operating point becomes ||raw||/r = 1.43, sech^2 = 0.19: the wall stops being a wall. If ||raw|| then grows to ~63 and ||eps||/r returns to 0.9996, something other than the wall is actively driving the policy outward."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_g1_rscale15
+eval_render_config:
+  episode_length: 1000

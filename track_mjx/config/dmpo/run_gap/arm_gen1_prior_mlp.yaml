@@ -1,0 +1,96 @@
+# @package _global_
+# MLP counterpart of the GRU gen1 prior arm: an architecture A/B on the SAME
+# gen1 prior. Byte-identical except the three keys the architecture forces:
+# policy_head_rnn{gru,256} -> policy_head_layer_sizes [256,256,256];
+# sequence_length 120 -> 101 (== n_step + 1 with BPTT off); rnn_bptt_length 20
+# -> 0 (turns off the R2D2 stored-state path). Everything else is held fixed:
+# same frozen gen1 prior, same sparse reward (gap_crossing_bonus weight 1.0, so
+# episode return == gaps crossed), same env (n_platforms 20, gap_length_range
+# [0.03,0.2], corridor_width 2.0), same discount 0.995 / vmax 50 / num_atoms
+# 201, n_step 100, sgd_steps_per_rollout 50, samples_per_insert 2.0,
+# iters_per_chunk 8, max_replay_size 2_355_200, critic_warmup_sgd_steps 0.
+# batch_size stays 512, NOT the feedforward baseline's 1024: 512 is a memory
+# concession the RNN arm makes (B*L), and raising it here would change the
+# learner as well as the architecture, so the arm does not show the MLP's best
+# throughput. That is the right trade for a controlled comparison.
+#
+# Variant of arm_m5_nstep20: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_m5_nstep20
+  - _self_
+
+transfer:
+  # The "combined" prior, distilled over clip_set=all of the reference clips.
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260827_153154_576196  # gen1 prior
+  # NO warm start -- doubly mandatory here: (a) this arm is
+  # pure-sparse-from-scratch; (b) an FF policy tree CANNOT be grafted into the
+  # recurrent one (the entry point raises a ValueError if this is set with
+  # policy_head_rnn).
+  warm_start_dmpo_checkpoint: null
+  prior_checkpoint_step: 24  # gen1 prior latest step
+train_config:
+  # Budget: 500M env steps, which extends an initial 300M stop. This is safe to
+  # edit mid-run: the DMPO trainer resumes off checkpoint_dir contents, NOT the
+  # run_state config hash, and the entry point sets start_env_steps from
+  # ckpt_mgr.latest_step(), so num_timesteps is a TOTAL target -- relaunching
+  # after the 300M stop continues to 500M rather than training 500M more.
+  num_timesteps: 500_000_000
+  # batch_size 512, NOT the feedforward baseline's 1024: it equals the
+  # recurrent arm this one is compared against, so the policy head is the only
+  # free variable (see the header).
+  batch_size: 512
+  # Replay depth: 3.75 KB/transition (verify against the startup "Replay
+  # transition size" line). 2,355,200 = 1150 steps/env x 2048 envs = 23.0
+  # rollouts of history => ~8.2 GiB. Valid window starts per env:
+  # 1150 - 101 + 1 = 1050. Usable memory is bounded by buffer + full-leaf
+  # transients: 30 rollouts (3,072,000) fails XLA autotuning on rb.add's per-leaf
+  # transpose transient (f32[2048,1500,277] = 3.4 GB scratch), so ~85% of device
+  # memory is the practical ceiling.
+  max_replay_size: 2_355_200
+  # sequence_length == rnn_bptt_length + n_step, and with rnn_bptt_length=0 that
+  # is n_step + 1 = 101: the bootstrap state is read from observation[:, n]
+  # since next_observation is not stored.
+  sequence_length: 101
+  # sgd_steps_per_rollout pinned to 50 (the feedforward learner clock; K costs
+  # no memory: lax.scan over K).
+  sgd_steps_per_rollout: 50
+  # 0 selects the feedforward learner path (no stored recurrent state, no
+  # BPTT). >0 would require a recurrent policy head (policy_head_rnn), so it must
+  # be 0 for the FF head above -- the entry point raises on any mismatch.
+  rnn_bptt_length: 0
+  # n_step stays 100 (the return horizon).
+  n_step: 100
+  min_log_temperature: -7.0
+  # ---- Compressed replay (see DMPOConfig) --------------------------------
+  # next_observation dropped (observation[:, t+n] bootstraps) and vision stored
+  # uint8 (renderer unpacks 8-bit channels; error <=1/510). Sizing: see
+  # max_replay_size above.
+  store_next_observation: false
+  vision_uint8_storage: true
+  # No warm-start machinery: cold critic, no critic-only gate.
+  critic_warmup_sgd_steps: 0
+  # forward_velocity was deleted from reward_terms, so the env total already
+  # IS the sparse bonus: no anneal, stored == env reward.
+  reward_anneal_sparse_key: null
+  reward_anneal_env_steps: 0
+  # No behavior mixing.
+  behavior_mix_init: 0.0
+  behavior_mix_hold_env_steps: 0
+  behavior_mix_end_env_steps: 0
+  vmax: 50.0
+  num_atoms: 201
+logging_config:
+  exp_name: arm_gen1_prior_mlp
+  notes: "MLP counterpart of the GRU gen1 prior arm: an architecture A/B on the SAME gen1 prior. Byte-identical except the three keys the architecture forces: policy_head_rnn{gru,256} -> policy_head_layer_sizes [256,256,256]; sequence_length 120 -> 101 (== n_step + 1 with BPTT off); rnn_bptt_length 20 -> 0 (turns off the R2D2 stored-state path)."
+wrappers:
+  info_reset_on_done: true
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir: restoring checkpoints saved with a different
+# policy-head architecture fails (the entry point wraps that failure in a
+# pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_gen1_prior_mlp

@@ -1,0 +1,31 @@
+# @package _global_
+# kl_anchor.beta_linear 0 -> 0.1: a LINEAR penalty
+# beta*mean(KL(pi_theta||pi_imit)) added to the policy loss. With prior and
+# decoder frozen, KL is a pure function of the latent residual, so this is a
+# direct brake on latent excursion -- the DMPO analogue of the L1-on-pre-tanh
+# brake that brax PPO gets for free from entropy_cost. It is NOT the
+# alpha_anchor sweep: alpha adds -alpha*exp(-w*KL), whose gradient
+# alpha*w*exp(-w*KL) is 2.3e-3 at KL=15.34, w=0.5 even at alpha=10, so that
+# brake switches itself off. beta=0.1 gives a constant gradient 0.1, more than
+# 40x stronger than alpha=10. If the no-brake hypothesis holds, ||eps|| leaves
+# the 5.0 ceiling, the radial tanh de-saturates and the plateau breaks.
+#
+# Variant of frozen_prior_vel08: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - frozen_prior_vel08
+  - _self_
+
+kl_anchor:
+  beta_linear: 0.1
+train_config:
+  num_timesteps: 100_000_000
+logging_config:
+  exp_name: arm_f1_brake_01
+  notes: "kl_anchor.beta_linear 0 -> 0.1: a LINEAR penalty beta*mean(KL(pi_theta||pi_imit)) added to the policy loss. With prior and decoder frozen, KL is a pure function of the latent residual, so this is a direct brake on latent excursion -- the DMPO analogue of the L1-on-pre-tanh brake that brax PPO gets for free from entropy_cost. It is NOT the alpha_anchor sweep: alpha adds -alpha*exp(-w*KL), whose gradient alpha*w*exp(-w*KL) is 2.3e-3 at KL=15.34, w=0.5 even at alpha=10, so that brake switches itself off. beta=0.1 gives a constant gradient 0.1, more than 40x stronger than alpha=10."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_f1_brake_01

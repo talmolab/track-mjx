@@ -1,0 +1,26 @@
+# @package _global_
+# LSTM-512 (forget-gate bias 1.0) slow core, tick stride 10, BPTT over 100
+# core ticks (a 10 s window), batch 102 sequences, so batch x ticks stays near
+# 10,240 loss ticks per update.
+#
+# Variant of mm_fm_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=full_maze_memory/<file name>
+defaults:
+  - mm_fm_ff_c3
+  - _self_
+
+network_config:
+  policy_head_slow_core:
+    hidden_size: 512
+    tick_stride: 10
+    cell: lstm
+    forget_bias: 1.0
+train_config:
+  batch_size: 102
+  rnn_bptt_length: 100
+  sequence_length: 1100
+logging_config:
+  exp_name: mm_fm_lstm_l100
+  notes: "LSTM-512 (forget-gate bias 1.0) slow core, tick stride 10, BPTT over 100 core ticks (a 10 s window), batch 102 sequences, so batch x ticks stays near 10,240 loss ticks per update."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/mm_fm_lstm_l100

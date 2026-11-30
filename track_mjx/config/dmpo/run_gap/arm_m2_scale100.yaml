@@ -1,0 +1,51 @@
+# @package _global_
+# Sparse gap-only recipe with the reward weight 1 -> 100 AND the C51 support
+# scaled to match (vmax 20 -> 2000), so the target atom index is unchanged.
+# Tests whether 'the reward is too small' matters or whether MPO's scale-
+# invariance holds; the expected outcome is a null.
+#
+# Variant of arm_m5_nstep20: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_m5_nstep20
+  - _self_
+
+env_config:
+  # SPARSE REGIME. forward_velocity is removed; the only reward is a bonus the
+  # step the agent clears a new gap. This arm sets `weight: 100.0` (the C51
+  # support is scaled to match, see below). At weight 1.0 the undiscounted
+  # episode return would be literally "gaps crossed"; here
+  # `batch/mean_episode_reward` is 100 x `batch/gap_crossings_per_episode`.
+  #
+  # The bonus cannot be farmed: run_gap.py keeps a high-water mark
+  # (`gaps_crossed = max(new, old)`), so rocking backward and forward over one
+  # boundary pays once. It does not fire spuriously at spawn either: counting the
+  # platforms already behind spawn_x=0.5 would give >= 1.0 crossings per episode
+  # from step 1, while the early crossing rate is ~0.04.
+  reward_terms:
+    gap_crossing_bonus:
+      weight: 100.0
+train_config:
+  sequence_length: 101  # n_step + 1: bootstrap comes from observation[:, 100]
+  # Compressed replay: next_observation is not stored. The bootstrap state,
+  # and the KL anchor the policy loss reads there, come from the sequence
+  # itself, so it must reach one step past the n-step window.
+  store_next_observation: false
+  # n_step stays 100 -- NOT raised to match gamma's 200-step horizon. n_step is
+  # how far value propagates per update; gamma is how far it looks. They need
+  # not be equal, and raising it here would be actively harmful: sequence_length
+  # must be >= n_step + 1, and max_size = max(sequence_length+1, max_replay_size
+  # / num_envs) = max(202, 195) = 202 at seq=201, leaving 202-201+1 = 2 valid
+  # sampling start positions per env against 95 at seq=101. Restoring 95 would
+  # need max_replay_size ~604k, i.e. +51% replay memory.
+  n_step: 100
+  vmax: 2000.0
+logging_config:
+  exp_name: arm_m2_scale100
+  notes: "Sparse gap-only recipe with the reward weight 1 -> 100 AND the C51 support scaled to match (vmax 20 -> 2000), so the target atom index is unchanged. Tests whether 'the reward is too small' matters or whether MPO's scale-invariance holds; the expected outcome is a null."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_m2_scale100

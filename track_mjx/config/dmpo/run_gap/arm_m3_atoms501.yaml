@@ -1,0 +1,36 @@
+# @package _global_
+# Sparse gap-only recipe with num_atoms 101 -> 501 at fixed reward and fixed
+# support, so one crossing spans 25 atoms instead of 5. The scale-invariant
+# version of 'bigger reward': it raises the cross-entropy cost of a critic that
+# ignores a crossing, pressuring it to stay action-sensitive.
+#
+# Variant of arm_m5_nstep20: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_m5_nstep20
+  - _self_
+
+train_config:
+  sequence_length: 101  # n_step + 1: bootstrap comes from observation[:, 100]
+  # Compressed replay: next_observation is not stored. The bootstrap state,
+  # and the KL anchor the policy loss reads there, come from the sequence
+  # itself, so it must reach one step past the n-step window.
+  store_next_observation: false
+  # n_step stays 100 -- NOT raised to match gamma's 200-step horizon. n_step is
+  # how far value propagates per update; gamma is how far it looks. They need
+  # not be equal, and raising it here would be actively harmful: sequence_length
+  # must be >= n_step + 1, and max_size = max(sequence_length+1, max_replay_size
+  # / num_envs) = max(202, 195) = 202 at seq=201, leaving 202-201+1 = 2 valid
+  # sampling start positions per env against 95 at seq=101. Restoring 95 would
+  # need max_replay_size ~604k, i.e. +51% replay memory.
+  n_step: 100
+  num_atoms: 501
+logging_config:
+  exp_name: arm_m3_atoms501
+  notes: "Sparse gap-only recipe with num_atoms 101 -> 501 at fixed reward and fixed support, so one crossing spans 25 atoms instead of 5. The scale-invariant version of 'bigger reward': it raises the cross-entropy cost of a critic that ignores a crossing, pressuring it to stay action-sensitive."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_m3_atoms501

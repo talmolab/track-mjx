@@ -1,0 +1,31 @@
+# @package _global_
+# The recurrent-head recipe (GRU-256 head, K=50, batch 512, pure sparse gap-
+# crossing reward, C51 [0,50]x201, gamma 0.995) with ONE factor changed: the
+# frozen prior is 260414_072827_774853 (gen0, distilled on the 886-clip combined
+# corpus including the 44 Monsees gap clips; PriorNetwork_24) instead of
+# 260407_183223_056788 (842 clips, gap-naive). Encoder and decoder are byte-
+# identical between the two checkpoints. exp_name and checkpoint_dir are fresh
+# (a reused dir would auto-resume). Budget 300M steps.
+#
+# Variant of arm_r2_rnn_k50: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_r2_rnn_k50
+  - _self_
+
+transfer:
+  # The "combined" prior, distilled over clip_set=all of the reference clips.
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260414_072827_774853  # gap-aware gen0 prior
+  prior_checkpoint_step: 24  # latest step of this prior
+logging_config:
+  exp_name: arm_p1_gen0_prior
+  notes: "The recurrent-head recipe (GRU-256 head, K=50, batch 512, pure sparse gap-crossing reward, C51 [0,50]x201, gamma 0.995) with ONE factor changed: the frozen prior is 260414_072827_774853 (gen0, distilled on the 886-clip combined corpus including the 44 Monsees gap clips; PriorNetwork_24) instead of 260407_183223_056788 (842 clips, gap-naive). Encoder and decoder are byte-identical between the two checkpoints. exp_name and checkpoint_dir are fresh (a reused dir would auto-resume). Budget 300M steps."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir for a recurrent head: restoring an FF run's
+# checkpoints into the recurrent param tree fails (the entry point wraps that
+# failure in a pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_p1_gen0_prior

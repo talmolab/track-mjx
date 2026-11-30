@@ -1,0 +1,49 @@
+# @package _global_
+# DMPO + frozen prior + decoder + binocular vision on RodentRunGap. Apples-to-
+# apples against the PPO velocity_only config: same env (binocular vision,
+# torque actuators, target_speed 0.9, textures + shadows on, fallen=85 deg) and
+# the same network capacity (matching binocular_shared_vision_task_obs via the
+# bottleneck DMPO factory); differs only in algorithm. Textures stay on: the
+# eval video texture regression seen earlier was just vision.yaml's
+# use_textures=false. num_envs=2048 with batch_size=1024 (NOT 256) keeps K =
+# unroll * num_envs / (batch * spi) = 50; batch_size=256 at 2048 envs gives
+# K=200, which is severely off-policy and stagnates.
+#
+# Variant of vision_scratch_position: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl.py --config-name=run_gap/<file name>
+defaults:
+  - vision_scratch_position
+  - _self_
+
+env_config:
+  task_name: run_gap_binocular_vision
+  walker_name: rodent
+  render_camera_name: close_profile
+  vision: true
+  vision_camera_name: "egocentric-rodent"
+  render_depth: false
+  torque_actuators: true        # match PPO velocity_only.yaml
+  reward_terms:
+    forward_velocity:
+      target_speed: 0.9         # match PPO velocity_only.yaml
+  termination_criteria:
+    fallen:
+      max_torso_angle: 85       # match PPO velocity_only.yaml (strict)
+network_config:
+  arch_name: dmpo_binocular_vision_bottleneck
+  vision_latent_size: 16
+  fusion_hidden_layer_sizes: [256, 256, 256]
+  decoder_hidden_layer_sizes: [512, 512, 512]
+  value_hidden_layer_sizes: [512, 512, 512, 512]
+transfer:
+  mode: prior_decoder
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/default
+  prior_checkpoint_step: null
+  deterministic_prior: true
+  noise_logvar: -2.0
+train_config:
+  num_timesteps: 1_000_000_000
+logging_config:
+  exp_name: dmpo-highlvl-velocity09
+  notes: "DMPO + frozen prior + decoder + binocular vision on RodentRunGap. Apples-to-apples against the PPO velocity_only config: same env (binocular vision, torque actuators, target_speed 0.9, textures + shadows on, fallen=85 deg) and the same network capacity (matching binocular_shared_vision_task_obs via the bottleneck DMPO factory); differs only in algorithm. Textures stay on: the eval video texture regression seen earlier was just vision.yaml's use_textures=false."

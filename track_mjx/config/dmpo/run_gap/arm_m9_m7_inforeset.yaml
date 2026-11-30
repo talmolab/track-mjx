@@ -1,0 +1,45 @@
+# @package _global_
+# The K=50 + temperature-floor sparse recipe plus InfoResetOnDoneWrapper (per-
+# episode info reset on auto-reset). One factor. Tests whether the sparse
+# collapse was ratchet-driven reward starvation.
+#
+# Variant of arm_m5_nstep20: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_m5_nstep20
+  - _self_
+
+train_config:
+  num_timesteps: 300_000_000
+  sequence_length: 101  # n_step + 1: bootstrap comes from observation[:, 100]
+  # Compressed replay: next_observation is not stored. The bootstrap state,
+  # and the KL anchor the policy loss reads there, come from the sequence
+  # itself, so it must reach one step past the n-step window.
+  store_next_observation: false
+  # sgd_steps_per_rollout (K) is how many times each transition is revisited
+  # before eviction. Under sparse reward this is load-bearing rather than a tuning
+  # knob: at the frozen prior's initial crossing rate the replay holds only a
+  # handful of rewarding transitions. K=324 matches the reference implementation's
+  # replay reuse (realized samples-per-insert 3.24); K=50 is the feedforward
+  # learner clock.
+  sgd_steps_per_rollout: 50
+  # n_step stays 100 -- NOT raised to match gamma's 200-step horizon. n_step is
+  # how far value propagates per update; gamma is how far it looks. They need
+  # not be equal, and raising it here would be actively harmful: sequence_length
+  # must be >= n_step + 1, and max_size = max(sequence_length+1, max_replay_size
+  # / num_envs) = max(202, 195) = 202 at seq=201, leaving 202-201+1 = 2 valid
+  # sampling start positions per env against 95 at seq=101. Restoring 95 would
+  # need max_replay_size ~604k, i.e. +51% replay memory.
+  n_step: 100
+  min_log_temperature: -7.0
+logging_config:
+  exp_name: arm_m9_m7_inforeset
+  notes: "The K=50 + temperature-floor sparse recipe plus InfoResetOnDoneWrapper (per-episode info reset on auto-reset). One factor. Tests whether the sparse collapse was ratchet-driven reward starvation."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+wrappers:
+  info_reset_on_done: true
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_m9_m7_inforeset

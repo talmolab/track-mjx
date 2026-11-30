@@ -1,0 +1,39 @@
+# @package _global_
+# 2M-step smoke of the FF + privileged-critic spout-maze arm. NOT an experiment
+# arm. Exercises the entry-point wiring of the kl-anchor entry on
+# RodentSpoutMazeVision: transfer.graft_ff_checkpoint (gen1-MLP policy, critic
+# and normalizer grafted; critic Dense_0 widened for the privileged rows),
+# network_config.critic_privileged_dim (critic_priv in the replay via
+# extra_state_extras) and the SPOUT_EVAL eval line. Values are
+# maze_gen1_prior_mlp.yaml's (comments stripped) with these deltas: env_name
+# RodentSpoutMazeVision (top level and env_config); n_treats 20 -> 2 (one treat
+# per Y-maze arm; the env refuses anything else); the grid-maze keys
+# (maze_extent, maze_cells, cell_size, maze_seed, maze_loop_fraction) dropped --
+# the spout env inherits and ignores them; the spout trial keys listed at their
+# env defaults; reward_terms {spout_treat}; termination_criteria belly_up +
+# torso_too_low (gen1 values) + nan_termination (no all_treats_collected);
+# episode_length 2000 -> 3000; network_config.critic_privileged_dim 8;
+# transfer.graft_ff_checkpoint gen1; num_envs 2048 -> 256, max_replay_size
+# 1_843_200 -> 230_400 (900 steps/env, the same 18 rollouts deep), num_timesteps
+# 2M, eval_every_steps 1M; eval_render_config.episode_length 2000 -> 1000.
+# eval_render_config.enable stays TRUE: `enable: false` turns off the whole eval
+# callback, SPOUT_EVAL included, and the smoke must see that line (and exercise
+# the video path with the eval-only metric shim). Resume check: relaunch with
+# ++train_config.num_timesteps=3000000 and expect 'GRAFT skipped'.
+#
+# Variant of mm_l0a_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=spout_maze/<file name>
+defaults:
+  - mm_l0a_ff_c3
+  - _self_
+
+train_config:
+  num_envs: 256
+  num_timesteps: 2_000_000
+  max_replay_size: 230_400
+  eval_every_steps: 1_000_000
+logging_config:
+  exp_name: _smoke_ff_c3
+  notes: "2M-step smoke of the FF + privileged-critic spout-maze arm. NOT an experiment arm. Exercises the entry-point wiring of the kl-anchor entry on RodentSpoutMazeVision: transfer.graft_ff_checkpoint (gen1-MLP policy, critic and normalizer grafted; critic Dense_0 widened for the privileged rows), network_config.critic_privileged_dim (critic_priv in the replay via extra_state_extras) and the SPOUT_EVAL eval line."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/_smoke_ff_c3

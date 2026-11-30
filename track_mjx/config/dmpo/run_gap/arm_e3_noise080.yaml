@@ -1,0 +1,35 @@
+# @package _global_
+# Degraded-vision ladder: vision_noise_std=0.8, 1B steps, eval every 50M, warm-
+# started from the final policy of the fast-anneal arm with otherwise the same
+# recipe. Clean eye-image spatial contrast is 0.3192, so SNR = 0.40.
+# Functionally blind; noise exceeds signal and the clip saturates the image. The
+# dense->sparse anneal is on (forward_velocity 0.25, lambda 1->0 over 20M,
+# behavior_mix 1.0/10M/20M, critic_warmup 5000): each rung is a re-bootstrap on
+# top of the grafted policy, so expect a deep trough after the handover. The
+# ladder is single-factor in sigma; read it against the sigma=0 rung.
+#
+# Variant of arm_w2_fastanneal_bigbuffer: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_w2_fastanneal_bigbuffer
+  - _self_
+
+env_config:
+  # Per-step i.i.d. Gaussian on the rendered grayscale,
+  # v + sigma*N(0,1) clipped to [0,1]. Training AND eval.
+  vision_noise_std: 0.8
+transfer:
+  # DMPO warm start: policy_params + target_policy_params + normalizer_params are
+  # grafted from this checkpoint -- the final policy of the fast-anneal warm-start
+  # recipe (11.33 crossings/ep on clean vision), staged under DMPO_CKPT_ROOT. It
+  # also becomes the frozen behavior policy for behavior_mix_*. The critic is NOT
+  # loaded (the support differs).
+  warm_start_dmpo_checkpoint: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_w2_fastanneal_bigbuffer/DMPONetwork_297676800
+train_config:
+  num_timesteps: 1_000_000_000
+  eval_every_steps: 50_000_000
+logging_config:
+  exp_name: arm_e3_noise080
+  notes: "Degraded-vision ladder: vision_noise_std=0.8, 1B steps, eval every 50M, warm-started from the final policy of the fast-anneal arm with otherwise the same recipe. Clean eye-image spatial contrast is 0.3192, so SNR = 0.40. Functionally blind; noise exceeds signal and the clip saturates the image. The dense->sparse anneal is on (forward_velocity 0.25, lambda 1->0 over 20M, behavior_mix 1.0/10M/20M, critic_warmup 5000): each rung is a re-bootstrap on top of the grafted policy, so expect a deep trough after the handover. The ladder is single-factor in sigma; read it against the sigma=0 rung."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_e3_noise080

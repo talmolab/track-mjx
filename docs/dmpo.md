@@ -57,6 +57,39 @@ Overrides use hydra syntax, e.g. `++train_config.num_envs=1024`. A run writes
 every one of them (`checkpoint_max_to_keep` absent or `null`). Launching again
 with the same `checkpoint_dir` resumes from the newest checkpoint.
 
+### Arm files
+
+An arm is one YAML file per experiment. Two kinds exist:
+
+- **Reference arms** are complete: `defaults: [/base, _self_]` plus every
+  setting of the recipe. The validated baselines are reference arms
+  (`maze/maze_gen1_prior_mlp`, `run_gap/arm_r2_rnn_k50`,
+  `run_gap/arm_w2_fastanneal_bigbuffer`).
+- **Variants** name a reference arm of the same group in `defaults` and list
+  only what differs from it:
+
+  ```yaml
+  defaults:
+    - arm_w2_fastanneal_bigbuffer
+    - _self_
+
+  env_config:
+    vision_noise_std: 0.5
+  ```
+
+A variant inherits from a reference arm, never from another variant, so an
+arm's full recipe is at most two files plus `base.yaml`. Hydra merges
+mappings key by key, so a variant can change or add a key but cannot remove
+one; an arm that drops a key of the reference (a termination criterion, for
+example) is written as a reference arm. To see what an arm resolves to:
+
+```bash
+python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<arm> --cfg job
+```
+
+A new sweep point is a variant, or an override on the command line; do not
+copy a reference arm.
+
 ### Graft sources
 
 Every spout-maze arm (`spout_maze/`) and every full-maze arm

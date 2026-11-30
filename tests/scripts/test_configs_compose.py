@@ -233,3 +233,27 @@ def test_intention_imitation_composes_from_any_working_directory(tmp_path, monke
     """``hydra.searchpath`` is package-relative, not cwd-relative."""
     monkeypatch.chdir(tmp_path)
     assert _compose("rodent-imitation-intention").agent == "dmpo"
+
+
+def _parent_arm(arm: pathlib.Path) -> str | None:
+    """The reference arm a variant names in its defaults list, if any."""
+    defaults = OmegaConf.load(arm).get("defaults", [])
+    parents = [
+        d for d in defaults if isinstance(d, str) and d not in ("/base", "_self_")
+    ]
+    assert len(parents) <= 1, f"{_name(arm)}: more than one parent arm {parents}"
+    return parents[0] if parents else None
+
+
+@pytest.mark.parametrize("arm", ARMS, ids=ARM_NAMES)
+def test_variant_inherits_from_a_reference_arm(arm):
+    """A variant's parent is a complete arm of the same group, not another
+    variant: an arm's recipe is at most two files plus base.yaml."""
+    parent = _parent_arm(arm)
+    if parent is None:
+        return
+    parent_file = arm.parent / f"{parent}.yaml"
+    assert parent_file.is_file(), f"{_name(arm)}: no arm {parent} in its group"
+    assert _parent_arm(parent_file) is None, (
+        f"{_name(arm)} inherits from {parent}, which is itself a variant"
+    )

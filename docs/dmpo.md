@@ -38,13 +38,19 @@ Three entry points, each a hydra app over `track_mjx/config/dmpo`:
 |---|---|---|
 | `scripts/train_dmpo_highlvl_kl_anchor.py` | Frozen prior and decoder inside the policy, an optional KL anchor to the prior; feed-forward, GRU and slow-core heads; grafts | `run_gap/`, `maze/`, `full_maze_memory/`, `spout_maze/` |
 | `scripts/train_dmpo_highlvl.py` | Prior and decoder transfer without the anchor | `run_gap/velocity_only` and similar |
-| `scripts/train_dmpo.py` | Motion-capture imitation | `rodent-imitation`, `rodent-imitation-intention` |
+| `scripts/train_dmpo.py` | Motion-capture imitation | `rodent-imitation-intention` |
 
 ```bash
 export DMPO_PRIOR_ROOT=/path/to/priors
 export DMPO_CKPT_ROOT=/path/to/checkpoints
 python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<arm>
 ```
+
+The imitation entry reads its reference clips from
+`data/rodent/rodent_reference_clips.h5` under the repository root; pass
+`++data_path=/path/to/clips.h5` to use another file. It runs
+`rodent-imitation-intention` only: `rodent-imitation.yaml` has no
+`train_setup` block, which the entry requires.
 
 Overrides use hydra syntax, e.g. `++train_config.num_envs=1024`. A run writes
 `DMPONetwork_<env step>/` checkpoints under its `checkpoint_dir` and keeps

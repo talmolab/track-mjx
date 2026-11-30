@@ -1,9 +1,12 @@
 # =============================================================================
 # DMPO config for RodentImitation (imitation task)
 # =============================================================================
-# Self-contained: the algorithm hyperparameters of base.yaml are inlined here
-# (the imitation entry, scripts/train_dmpo.py, reads this block directly), as
-# are env_config and walker_config from rodent-full-clips. Imitation-specific
+# Not launchable as is: the imitation entry, scripts/train_dmpo.py, reads
+# train_setup.train_config, and this file keeps train_config at the top level.
+# Use rodent-imitation-intention.yaml to train.
+#
+# Self-contained: the algorithm hyperparameters of base.yaml are inlined here,
+# as are env_config and walker_config from rodent-full-clips. Imitation-specific
 # overrides (num_envs, num_timesteps, eval cadence) are at the bottom of the
 # train_config block.
 # =============================================================================

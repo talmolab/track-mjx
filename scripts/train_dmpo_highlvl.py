@@ -412,6 +412,8 @@ def main(hydra_cfg: DictConfig):
                 rng=k_eval,
                 episode_length=eval_episode_length,
                 num_envs=cfg.num_envs,
+                # The policy trains on normalized observations (rollout.py).
+                normalizer_params=state.normalizer_params,
             )
             # lambda from state.steps via the SAME expression the fused training
             # step uses (`reward_anneal_lambda(env_steps_estimate(state.steps,

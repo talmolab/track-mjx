@@ -32,6 +32,7 @@ from track_mjx.agent.recurrent_ppo import (
 from track_mjx.agent.recurrent_ppo import (
     ppo as recurrent_ppo,
 )
+from track_mjx.agent.supermimic import train as supermimic_train
 from track_mjx.config import utils
 from track_mjx.imitation import get_imitation_episode_length
 
@@ -162,6 +163,32 @@ def main(cfg: DictConfig) -> None:
     logging.info(f"Environment config: {cfg.env_config}")
     logging.info(f"Train environment: {env.unwrapped}")
 
+    rollout_env = rodent_wrappers.TrackMjxObsWrapper(
+        registry.load(
+            env_name,
+            config=env_cfg_ml,
+            clips=reference_clips,
+            flatten_obs=False,
+            num_worlds=1,
+        )
+    )
+
+    jit_reset = jax.jit(rollout_env.reset)
+    jit_step = jax.jit(rollout_env.step)
+    policy_params_fn = functools.partial(
+        wandb_logging.rollout_logging_fn,
+        rollout_env,
+        jit_reset,
+        jit_step,
+        cfg,
+        checkpoint_path,
+    )
+
+    if cfg.network_config.get("arch_name") == "supermimic":
+        supermimic_train.train(env, test_env, cfg, ckpt_mgr, policy_params_fn)
+        checkpointing.cleanup_run_state(cfg)
+        return
+
     # Dense tasks end at VNL's lookahead boundary; sparse tasks allow repeated matches.
     episode_length = get_imitation_episode_length(env)
     logging.info(f"episode_length {episode_length}")
@@ -274,27 +301,6 @@ def main(cfg: DictConfig) -> None:
         )
 
     train_fn = functools.partial(ppo_module.train, **train_kwargs)
-
-    rollout_env = rodent_wrappers.TrackMjxObsWrapper(
-        registry.load(
-            env_name,
-            config=env_cfg_ml,
-            clips=reference_clips,
-            flatten_obs=False,
-            num_worlds=1,
-        )
-    )
-
-    jit_reset = jax.jit(rollout_env.reset)
-    jit_step = jax.jit(rollout_env.step)
-    policy_params_fn = functools.partial(
-        wandb_logging.rollout_logging_fn,
-        rollout_env,
-        jit_reset,
-        jit_step,
-        cfg,
-        checkpoint_path,
-    )
 
     make_inference_fn, params, _ = train_fn(
         environment=env,

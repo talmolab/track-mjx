@@ -195,6 +195,22 @@ smoke tests, select a small clip subset with a Hydra override such as
 network sizes. In particular, compiling all 1,730 fruit-fly clips at once can
 exceed the memory available on a consumer GPU.
 
+#### SuperMimic
+
+[`track_mjx/config/rodent-supermimic.yaml`](track_mjx/config/rodent-supermimic.yaml)
+trains the rodent with SuperMimic (`network_config.arch_name: supermimic`), a
+model-based imitation learner: it fits a world model of the body to collected
+data and trains the intention-network policy by backpropagating returns of
+rollouts imagined through it.
+
+```bash
+uv run python scripts/train.py --config-name rodent-supermimic
+```
+
+It runs without domain randomization. Its checkpoints resume, and load with
+`checkpointing.load_checkpoint_for_eval` and `checkpointing.load_inference_fn`,
+like PPO checkpoints.
+
 
 ## Task Training
 

@@ -1,0 +1,194 @@
+# =============================================================================
+# Rodent SuperMimic Configuration
+# =============================================================================
+# Model-based motion imitation (SuperMimic): a learned world model of the rodent,
+# with the policy trained by backpropagating returns of imagined rollouts. Reward
+# and termination as rodent-full-clips.yaml; no domain randomization (the world
+# model has no input for simulator parameters).
+# =============================================================================
+
+# =============================================================================
+# VNL Environment Configuration
+# =============================================================================
+env_config:
+  env_name: "RodentImitation"
+  walker_name: "rodent"
+  torque_actuators: false             # Position servos; torque control failed to train with SuperMimic
+  rescale_factor: 0.9
+  mujoco_impl: "warp"
+
+  # Physics Solver Settings
+  solver: "newton"
+  iterations: 5
+  ls_iterations: 5
+  contacts_per_world: 20
+  constraints_per_world: 600
+  noslip_iterations: 0
+
+  # Timing Configuration
+  sim_dt: 0.002
+  ctrl_dt: 0.01
+  mocap_hz: 50
+
+  # Reference Clip Settings
+  clip_length: 250
+  clip_set: "all"
+  reference_length: 5
+  start_frame_range: [0, 50]
+  qvel_init: "zeros"
+  clip_indices: null
+
+  # Reward Terms (recomputed from imagined states by the agent)
+  reward_terms:
+    root_pos:
+      exp_scale: 0.035
+      weight: 1.0
+    root_quat:
+      exp_scale: 40.0
+      weight: 1.0
+    joints:
+      exp_scale: 1.41
+      weight: 1.0
+    joints_vel:
+      exp_scale: 1.0
+      weight: 0.0
+    bodies_pos:
+      exp_scale: 0.25
+      weight: 0.0
+    end_eff:
+      exp_scale: 0.03
+      weight: 1.0
+    torso_z_range:
+      healthy_z_range: [0.0325, 0.5]
+      weight: 1.0
+    control_cost:
+      weight: 0.02
+    control_diff_cost:
+      weight: 0.02
+    energy_cost:
+      max_value: 50.0
+      weight: 0.01
+
+  # Termination Criteria
+  termination_criteria:
+    root_too_far:
+      max_distance: 0.1
+    root_too_rotated:
+      max_degrees: 120.0
+    pose_error:
+      max_l2_error: 4.5
+    nan_termination: {}
+
+# =============================================================================
+# Rendering Configuration
+# =============================================================================
+render_config:
+  render_camera_name: close_profile
+  render_fps: 50
+
+# =============================================================================
+# Network Architecture - SuperMimic
+# =============================================================================
+network_config:
+  arch_name: supermimic
+
+  # Policy: track-mjx intention network
+  encoder_layer_sizes: [1024, 512, 512, 512, 512]
+  decoder_layer_sizes: [1024, 1024, 512]
+  intention_size: 16
+  # The KL is weighed against the imagined return per unit time (at most 0.05 per
+  # step here: 5 tracking terms x 0.01 s), linearly ramped up from 1e-4.
+  latent_kl_weight: 0.036
+  latent_kl_ramp_iters: 10_000
+
+  critic_layer_sizes: [1024, 1024, 1024, 512]
+  world_model_layer_sizes: [2048, 2048, 2048]
+  dtype: bfloat16                     # matmul dtype of the world model and critic
+  norm_max_count: 2.0e8               # input normalizers freeze after this many samples
+
+# =============================================================================
+# Training Setup
+# =============================================================================
+train_setup:
+  checkpoint_to_restore: null         # Checkpoint directory to resume from
+  restore_from_run_state: null
+
+  train_subset_ratio: 0.8
+
+  # Intervals in environment steps; one iteration takes num_envs / utd = 10,240 steps
+  eval_every: 20_480_000              # Evaluation and checkpoint interval (2,000 iterations)
+  reset_every: 20_480_000             # Interval of fresh clip and start-frame draws for all envs
+
+  train_config:
+    seed: 0
+    num_envs: 4096
+    num_eval_envs: 256                # Worlds of the held-out environment (>= its clips)
+    num_timesteps: 307_200_000        # Environment steps (30,000 iterations of collection,
+                                      # world model, policy and critic updates)
+    log_every: 50                     # Training-metric interval (iterations)
+    buffer_steps: 1000                # Replay buffer length (vectorized steps)
+    utd: 0.4                          # Updates per vectorized environment step
+    warmup_steps: 64                  # Vectorized steps collected before learning
+    wm_only_iters: 500                # Iterations that update only the world model
+
+    # Collection
+    action_noise: 0.1                 # Std of the Gaussian action noise
+    noise_free_frac: 0.5              # Fraction of envs collecting without action noise
+    action_clip: 3.0                  # Actions are clipped to +-this before the env
+    observation_noise:                # Uniform half-widths per proprioception field
+      joint_angles: 0.01
+      joint_ang_vels: 0.5
+      world_zaxis: 0.05
+      gyro: 0.2
+
+    # World model
+    wm_window: 8                      # Autoregressive window length
+    wm_batches: 10                    # Updates per iteration
+    wm_batch: 2048
+    error_floor:                      # Floors on the per-component error scale
+      pos: 1.0e-3
+      rot: 5.0e-3
+      linvel: 1.0e-2
+      angvel: 5.0e-2
+      q: 3.0e-3
+      qd: 5.0e-2
+      act: 1.0e-2
+
+    # Imagined actor and critic
+    horizon: 32
+    pi_batch: 4096
+    start_oversample: 2               # Start candidates per sample (horizon inside the clip)
+    discounting: 0.99
+    gae_lambda: 0.95
+    soft_termination_temperature: 0.08  # Sigmoid width as a fraction of each threshold
+    critic_epochs: 5
+    critic_minibatches: 4
+
+    # Learning rate: cosine decay to lr_final_frac over lr_decay_iters
+    learning_rate: 2.0e-4
+    lr_decay_iters: 30_000
+    lr_final_frac: 0.03
+
+    # Optimizer of BlinkMimic, xmimic and muscle-supermimic: Muon on the hidden
+    # weight matrices of the policy and world model (Adam on the other parameters),
+    # an averaged policy for evaluation, a raised policy learning rate early on, and
+    # a per-trajectory gradient clip in the imagined rollout.
+    muon_momentum: 0.95
+    policy_ema: 0.995                 # Decay per update of the averaged policy and its normalizers
+    policy_lr_mult: 4.0               # Policy learning rate = learning_rate x this until ...
+    policy_lr_decay_return: 0.75      # ... the training episode return / max reaches this,
+    policy_lr_decay_len: 300          # then it ramps linearly to learning_rate over this many iterations
+    # Max norm of each imagined trajectory's return gradient with respect to every
+    # imagined state and action. 40 is the 99th percentile of these norms once the
+    # policy tracked, measured on Rat v2 with torque control (supermimic-mjx exp23);
+    # the run logs training/pi/state_grad_norm_p99 to check it for the rodent.
+    state_grad_clip: 40.0
+
+# =============================================================================
+# Logging Configuration
+# =============================================================================
+logging_config:
+  project_name: mimic-mjx
+  group_name: supermimic
+  exp_name: rodent-supermimic
+  model_path: model_checkpoints/

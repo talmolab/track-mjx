@@ -69,7 +69,6 @@ from brax.training.acme import running_statistics
 from brax.training.agents.ppo import networks as ppo_networks
 from brax.training.agents.ppo import train as ppo
 from etils import epath
-from mujoco_playground import wrapper
 from omegaconf import OmegaConf
 
 from vnl_playground import registry
@@ -366,7 +365,10 @@ def run(cfg: DictConfig):
         network_factory=network_factory,
         restore_checkpoint_path=restore_path,
         progress_fn=wandb_progress,
-        wrap_env_fn=functools.partial(wrapper.wrap_for_brax_training),
+        wrap_env_fn=functools.partial(
+            rodent_wrappers.wrap_for_brax_training,
+            overflow_truncation=bool(env_cfg.get("overflow_truncation", False)),
+        ),
     )
 
     # Setup logging

@@ -1,0 +1,77 @@
+# Base thermotaxis experiment: linear progress 300 + in_band 1, temperature reward off.
+# Built from the test_reward_repro lin300_ib1 cell (run/scripts/sbatch/launch_reward_repro.sh;
+# seeds 0-4 = arrays 30232135 job 11 + 31215142), except the setpoint tracks the plate
+# (that run used 15-25 C) and the rollout_metrics list.
+#
+#   python scripts/train_highlvl_hydra.py -m --config-name thermotaxis_lin300_ib1 \
+#     seed=1,2 logging.id=my_run logging.group=my_group hydra.sweep.dir=...
+#
+# Keys set here take plain overrides (`env_overrides.reward_terms.progress.weight=100`); keys not set
+# here need `+`. `++` works for both.
+defaults:
+  - highlvl
+  - _self_
+
+hydra:
+  launcher:
+    cpus_per_task: 1
+    gres: gpu:1
+    mem_gb: 64
+    timeout_min: 1440
+    partition: ou_bcs_normal
+    exclude: node4000,node3907  # node3907: throttled A100s
+
+task: WormThermotaxis
+mimic:
+  checkpoint: "260612_095724_959667"
+  step: 28
+latent_scale: 10
+
+env_overrides:
+  mujoco_impl: warp
+  naconmax: 256000  # total contacts across all envs (~50/worm measured): scale with ppo.num_envs (125/env)
+  # null = +/- init_extent (0.95) of the episode's plate half-extent: +/- 1.9 at L = 2.
+  init_x: {low: null, high: null}
+  init_y: {low: null, high: null}
+  init_rot: {high: 6.2832}
+  setpoint: {low: null, high: null}  # null = track the episode's plate min/max
+  grad_rot: {high: 6.2832}
+  # Success band in cm from the isotherm (epsilon * temp_slope C per episode): 0.2 cm
+  # = the default 0.5 C at the default 2.5 C/cm, and stays 0.2 cm as the slope changes.
+  success: {epsilon: 0.2, epsilon_units: cm}
+  # Spawn clearance in bands, so it follows epsilon: 2 x 0.2 = 0.4 cm (1 C at 2.5 C/cm).
+  min_start_error_eps: 2.0
+  walls:
+    enabled: true
+  # Dose stays out of the obs: thermal_stress is unused, and its C tolerances made the
+  # dose a large, slope-dependent distractor (slope_sweep: steep plates learned slower).
+  thermal: {observe_dose: false}
+  reward_terms:
+    temperature: {weight: 0}
+    progress: {mode: linear, weight: 300}
+    in_band: {weight: 1.0}
+    wall_collision: {weight: 0.0}
+
+logging:
+  project: celegans_thermotaxis
+  id: thermotaxis_defaults
+  group: null
+
+rollout_metrics:
+  - success/in_band  # 1/0: reward point inside the success band
+  - rewards/progress
+  - magnitudes/temp_error
+  # Walls: logged by the wall_collision term, which runs at weight 0 too.
+  - collisions/in_contact  # 1/0: touching a wall this step
+  - collisions/wall_hits  # 1 on a contact onset
+  - magnitudes/touch_max  # peak touch sensor (the norm buries 1-segment spikes)
+  - obs_temp
+
+ppo:
+  num_timesteps: 2e9
+  eval_every: 5e7
+  num_envs: 2048
+  entropy_cost: 2e-3
+  clipping_epsilon: 0.2
+  network_factory:
+    distribution_type: tanh_normal

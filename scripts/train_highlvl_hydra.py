@@ -288,6 +288,7 @@ def run(cfg: DictConfig):
         jit_step,
         jit_logging_inference_fn,
         rollout_metrics=cfg.get("rollout_metrics", None),
+        rollout_viz=bool(cfg.get("rollout_viz", False)),
     )
 
     # Run training

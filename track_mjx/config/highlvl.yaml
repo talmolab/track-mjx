@@ -22,6 +22,10 @@ obs_keys:
 logging:
   project: vnl-playground
   id: ""
+# Log the task's own rollout plots at each eval, if the env defines
+# `rollout_visualizations` (e.g. Thermotaxis: field + path + setpoint; a still for a
+# static field, a subsampled mp4 for a diffusing/drifting one). Others are skipped.
+rollout_viz: false
 ppo:
   num_timesteps: 3e8
   reward_scaling: 1.0

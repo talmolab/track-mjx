@@ -239,8 +239,13 @@ def create_policy_params_fn(
     jit_step,
     jit_logging_inference_fn,
     rollout_metrics=None,
+    rollout_viz: bool = False,
 ):
-    """Create the policy_params_fn for evaluation and checkpointing."""
+    """Create the policy_params_fn for evaluation and checkpointing.
+
+    ``rollout_viz`` logs the env's ``rollout_visualizations(rollout)`` if it has one,
+    a task-agnostic hook returning ``{name: (frames, fps)}``.
+    """
 
     def policy_params_fn(
         current_step,
@@ -349,6 +354,24 @@ def create_policy_params_fn(
         frames = env.render(rollout, camera=camera)
         imageio.mimsave(video_path, frames, fps=int(1.0 / float(env.dt)))
         wandb.log({"eval/rollout": wandb.Video(video_path, format="mp4")}, commit=False)
+
+        # Task-specific plots via the env's optional hook; one frame logs as an image.
+        viz_fn = getattr(env, "rollout_visualizations", None)
+        if rollout_viz and viz_fn is None:
+            print("rollout_viz skipped: env has no rollout_visualizations.")
+        elif rollout_viz:
+            try:
+                for name, (viz_frames, viz_fps) in viz_fn(rollout).items():
+                    stem = f"{ckpt_path}/{current_step}_{name}"
+                    if len(viz_frames) == 1:
+                        imageio.imwrite(f"{stem}.png", viz_frames[0])
+                        entry = wandb.Image(f"{stem}.png")
+                    else:
+                        imageio.mimsave(f"{stem}.mp4", viz_frames, fps=viz_fps)
+                        entry = wandb.Video(f"{stem}.mp4", format="mp4")
+                    wandb.log({f"eval/{name}": entry}, commit=False)
+            except Exception as e:  # a plotting failure must not kill training
+                print(f"rollout_viz failed: {e!r}")
 
         # Save checkpoint
         orbax_checkpointer = ocp.PyTreeCheckpointer()

@@ -263,7 +263,19 @@ def create_policy_params_fn(
         rng = jax.random.PRNGKey(current_step)
         rng, reset_rng = jax.random.split(rng)
         state = jit_reset(reset_rng)
-        rollout = [state]
+
+        def keep(s):
+            """The copy of a step saved for plots, without ``data._impl``.
+
+            ``_impl`` holds the backend's contact and constraint buffers. Under warp the
+            contact pool is sized for the whole training batch (``naconmax``), so even a
+            one-env rollout saves ~40 MB per step at 2048 envs: ~40 GB per episode. The
+            renders and plots read only public fields (qpos, xpos) plus info/metrics.
+            Only the saved copy is slimmed; stepping needs the full state.
+            """
+            return s.replace(data=s.data.replace(_impl=None))
+
+        rollout = [keep(state)]
         # HighLevelWrapper records what crossed the decoder in info. A plain env
         # (train_task.py) has no latents, so those stay None and are not logged; its
         # ctrl is the env's own `action`.
@@ -273,7 +285,7 @@ def create_policy_params_fn(
             _, rng = jax.random.split(rng)
             action, extras = jit_logging_inference_fn(params, state.obs, rng)
             state = jit_step(state, action)
-            rollout.append(state)
+            rollout.append(keep(state))
             if has_latents:
                 latents.append(state.info["latent"])
                 latents_scaled.append(state.info["latent_scaled"])

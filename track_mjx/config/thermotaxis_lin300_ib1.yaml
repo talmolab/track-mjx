@@ -67,6 +67,11 @@ rollout_metrics:
   - magnitudes/touch_max  # peak touch sensor (the norm buries 1-segment spikes)
   - obs_temp
 
+# A latest checkpoint every 1e7 env steps (~20 min on an A100 at 2048 envs) bounds what a
+# preemption costs; evals (and the checkpoints kept for good) stay at ppo.eval_every.
+checkpoint_every: 1e7
+monitor: [eval/episode_reward, eval/episode_success/reached_setpoint]
+
 ppo:
   num_timesteps: 2e9
   eval_every: 5e7

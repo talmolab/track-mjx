@@ -99,6 +99,17 @@ def create_environment(
     return vnl_wrappers.TrackMjxObsWrapper(env)
 
 
+def _without_impl(state: mjx_env.State) -> mjx_env.State:
+    """``state`` without ``data._impl``: the copy a rollout stacks per step.
+
+    ``_impl`` holds the backend's contact and constraint buffers. Under MuJoCo-Warp the
+    contact pool is sized for the whole training batch (``naconmax``) even in a one-env
+    rollout, so stacking it costs a batch-sized pool per step. The exports here read
+    only public fields (qpos, time) plus info/metrics/reward.
+    """
+    return state.replace(data=state.data.replace(_impl=None))
+
+
 def create_rollout_generator(
     cfg: dict[str, Any] | DictConfig,
     env: mjx_env.MjxEnv,
@@ -166,7 +177,7 @@ def create_rollout_generator(
             activations = extras["activations"] if log_activations else None
 
             return (next_state, new_rng), (
-                next_state,
+                _without_impl(next_state),
                 ctrl,
                 activations,
                 joint_force,
@@ -184,7 +195,7 @@ def create_rollout_generator(
             activations = extras["activations"] if log_activations else None
 
             return (next_state, new_rng, new_hidden), (
-                next_state,
+                _without_impl(next_state),
                 ctrl,
                 hidden,
                 activations,
@@ -224,7 +235,7 @@ def create_rollout_generator(
                 return arr
             return jnp.concatenate([element[None], arr])
 
-        rollout_states = jax.tree.map(prepend, init_state, states)
+        rollout_states = jax.tree.map(prepend, _without_impl(init_state), states)
 
         qposes_ref = get_rollout_reference_qpos(
             env, rollout_states.data, rollout_states.info

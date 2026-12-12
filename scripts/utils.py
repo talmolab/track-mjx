@@ -240,11 +240,13 @@ def create_policy_params_fn(
     jit_logging_inference_fn,
     rollout_metrics=None,
     rollout_viz: bool = False,
+    save_checkpoint: bool = True,
 ):
     """Create the policy_params_fn for evaluation and checkpointing.
 
     ``rollout_viz`` logs the env's ``rollout_visualizations(rollout)`` if it has one,
-    a task-agnostic hook returning ``{name: (frames, fps)}``.
+    a task-agnostic hook returning ``{name: (frames, fps)}``. ``save_checkpoint=False``
+    leaves saving to the caller (train_highlvl_hydra's CheckpointManager).
     """
 
     def policy_params_fn(
@@ -385,7 +387,8 @@ def create_policy_params_fn(
             except Exception as e:  # a plotting failure must not kill training
                 print(f"rollout_viz failed: {e!r}")
 
-        # Save checkpoint
+        if not save_checkpoint:
+            return
         orbax_checkpointer = ocp.PyTreeCheckpointer()
         save_args = orbax_utils.save_args_from_target(params)
         path = ckpt_path / f"{current_step}"

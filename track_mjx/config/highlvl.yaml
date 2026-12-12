@@ -26,6 +26,12 @@ logging:
 # `rollout_visualizations` (e.g. Thermotaxis: field + path + setpoint; a still for a
 # static field, a subsampled mp4 for a diffusing/drifting one). Others are skipped.
 rollout_viz: false
+# Checkpoints (see train_highlvl_hydra.py): each epoch of checkpoint_every env steps
+# replaces a "latest" checkpoint; the eval every ppo.eval_every keeps its own, and so
+# does the best eval per monitor metric (`name` or `name:min`). null = an epoch per
+# eval, as before.
+checkpoint_every: null
+monitor: [eval/episode_reward]
 ppo:
   num_timesteps: 3e8
   reward_scaling: 1.0

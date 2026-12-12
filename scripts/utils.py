@@ -192,12 +192,24 @@ def create_policy_params_fn(
         rng = jax.random.key(current_step)
         rng, reset_rng = jax.random.split(rng)
         state = jit_reset(reset_rng)
-        rollout = [state]
+
+        def keep(s):
+            """The copy of a step kept for rendering, without ``data._impl``.
+
+            ``_impl`` holds the backend's contact and constraint buffers. Under
+            MuJoCo-Warp the contact pool is sized for the whole training batch
+            (``naconmax``), so even this one-env rollout would keep a batch-sized pool
+            per step: tens of GB over an episode. Rendering reads only public fields
+            (qpos, xpos). Stepping still uses the full state.
+            """
+            return s.replace(data=s.data.replace(_impl=None))
+
+        rollout = [keep(state)]
         for _ in range(int(ppo_params.episode_length)):
             _, rng = jax.random.split(rng)
             action, _ = jit_logging_inference_fn(params, state.obs, rng)
             state = jit_step(state, action)
-            rollout.append(state)
+            rollout.append(keep(state))
 
         # Render and save video
         video_path = f"{ckpt_path}/{current_step}.mp4"

@@ -197,11 +197,16 @@ exceed the memory available on a consumer GPU.
 
 #### SuperMimic
 
-[`track_mjx/config/rodent-supermimic.yaml`](track_mjx/config/rodent-supermimic.yaml)
-trains the rodent with SuperMimic (`network_config.arch_name: supermimic`), a
-model-based imitation learner: it fits a world model of the body to collected
-data and trains the intention-network policy by backpropagating returns of
-rollouts imagined through it.
+SuperMimic (`network_config.arch_name: supermimic`) is a model-based imitation
+learner: it fits a world model of the body to collected data and trains the
+intention-network policy by backpropagating returns of rollouts imagined through
+it. It supports the bodies whose imitation task has the rodent's structure (a free
+root joint and the rodent's observation, reward and termination terms):
+
+| Body | Config |
+| --- | --- |
+| Rodent | [`rodent-supermimic`](track_mjx/config/rodent-supermimic.yaml) |
+| Fruit fly | [`fly-supermimic`](track_mjx/config/fly-supermimic.yaml) |
 
 ```bash
 uv run python scripts/train.py --config-name rodent-supermimic

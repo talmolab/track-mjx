@@ -289,7 +289,10 @@ class SuperMimic:
         """(goal, proprioception) of the policy from a batched environment state."""
         h = self.heads
         return policy_inputs(
-            cast("Mapping[str, Obs]", state.obs)["state"], h.nu, h.reference_length
+            cast("Mapping[str, Obs]", state.obs)["state"],
+            h.nu,
+            h.reference_length,
+            h.obs_dim,
         )
 
     def wm_step(self, params: Params, norms: Norms, S: State, a: Array) -> State:
@@ -478,7 +481,7 @@ class SuperMimic:
         policy = Policy(pi_params, norms.obs, norms.goal)
         k_obs, k_noise, k_lat = jax.random.split(key, 3)
         S0, clip, i0 = State.unflatten(start.s, h.nj, h.na), start.clip, start.index
-        fk0 = h.kinematics(S0)
+        fk0 = h.kinematics(S0, start.a_last)
         o0 = h.proprioception(S0, fk0, start.a_prev)
         o0 = sg(o0) + h.noise(k_obs, o0.shape)
         g0 = h.goal(S0, fk0, ref, clip, i0)
@@ -492,7 +495,7 @@ class SuperMimic:
             a, kl = self.act(policy, o, g, key, deterministic=False)
             S1 = self.wm_step(ts.wm_params, norms, S, a)
             S1, a = optim.clip_row_grad((S1, a), probe_t, tc.state_grad_clip, row_scale)
-            fk1 = h.kinematics(S1)
+            fk1 = h.kinematics(S1, a)
             o1 = h.proprioception(S1, fk1, a_last) + nz_t
             g1 = h.goal(S1, fk1, ref, clip, i1)
             return (S1, o1, a, g1), (S1, fk1, a, a_last, g1, kl)

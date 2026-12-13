@@ -13,7 +13,6 @@ from flax import struct
 from flax.core.scope import VariableDict
 from jax import Array
 from omegaconf import DictConfig
-from vnl_playground.tasks.rodent import consts
 
 from track_mjx.agent.ff_ppo.intention_network import IntentionNetwork
 from track_mjx.agent.supermimic.heads import hemisphere
@@ -147,20 +146,16 @@ def init_policy(
 
 
 def policy_inputs(
-    obs: Obs, action_size: int, reference_length: int
+    obs: Obs, action_size: int, reference_length: int, obs_dim: int
 ) -> tuple[Array, Array]:
     """(goal, proprioception) of the policy from ``obs["state"]`` of the environment
-    (``TrackMjxObsWrapper`` layout): the proprioception without accelerometer and touch
-    sensors, the goal's relative root quaternions in the w >= 0 hemisphere."""
+    (``TrackMjxObsWrapper`` layout): the proprioception (``obs_dim`` values) without
+    accelerometer and touch sensors, the goal's relative root quaternions in the
+    w >= 0 hemisphere."""
     p, g = obs["proprioception"], obs["task_obs"]
-    n_touch = len(consts.TOUCH_SENSORS)
     # ... accelerometer (3), velocimeter (3), gyro (3), touch sensors, prev_action
-    acc = p.shape[-1] - action_size - n_touch - 9
-    proprio = (
-        p[..., :acc],
-        p[..., acc + 3 : -action_size - n_touch],
-        p[..., -action_size:],
-    )
+    acc = obs_dim - action_size - 6
+    proprio = (p[..., :acc], p[..., acc + 3 : acc + 9], p[..., -action_size:])
     k, batch = reference_length, g.shape[:-1]
     quats = hemisphere(g[..., 3 * k : 7 * k].reshape((*batch, k, 4))).reshape(
         (*batch, 4 * k)
@@ -217,7 +212,10 @@ def make_inference_fn(
             obs: Mapping[str, Obs], key: Array
         ) -> tuple[Array, dict[str, object]]:
             goal, proprio = policy_inputs(
-                obs["state"], nc.action_size, reference_length
+                obs["state"],
+                nc.action_size,
+                reference_length,
+                nc.obs_sizes["proprioception"],
             )
             x = {"task_obs": goal, "proprioception": proprio}
             x = {k: (v - mean[k]) / std[k] for k, v in x.items()}

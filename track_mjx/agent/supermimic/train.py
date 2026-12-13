@@ -37,7 +37,7 @@ def make_eval_fn(
     n_clips, steps = ref.root_pos.shape[0], get_imitation_episode_length(env)
     v_reset = jax.vmap(lambda k, c: env.reset(k, clip_idx=c, start_frame=0))
     v_step = jax.vmap(env.step)
-    deg = 180.0 / math.pi
+    deg, mm = 180.0 / math.pi, h.mm_per_unit
 
     def eval_fn(policy: Policy, key: Array) -> Metrics:
         def body(carry: tuple, _: None) -> tuple[tuple, None]:
@@ -46,14 +46,14 @@ def make_eval_fn(
             a = learner.act(policy, obs, goal, key, deterministic=True)[0]
             state = v_step(state, a)
             S = State.from_data(state.data.qpos, state.data.qvel, state.data.act)
-            fk = h.kinematics(S)
+            fk = h.kinematics(S, state.info["action"])
             r = ref.at(*h.reference_index(state.info))
             dot = jnp.sum(fk.xquat[..., h.root_id, :] * r.root_quat, -1)
             body_err = jnp.linalg.norm(r.bodies - h.bodies(fk), axis=-1)
             errors = (
-                1e3 * jnp.linalg.norm(r.root_pos - S.p, axis=-1),
+                mm * jnp.linalg.norm(r.root_pos - S.p, axis=-1),
                 deg * jnp.arccos(jnp.clip(2 * dot**2 - 1, -1.0, 1.0)),
-                1e3 * body_err.mean(-1),
+                mm * body_err.mean(-1),
                 deg * jnp.abs(r.joints - S.q).mean(-1),
             )
             sums = tuple(s + jnp.where(alive, e, 0.0) for s, e in zip(sums, errors))

@@ -1,4 +1,4 @@
-"""VNL's rodent imitation task as differentiable functions of a physical state.
+"""A VNL imitation task as differentiable functions of a physical state.
 
 SuperMimic imagines rollouts through a learned world model, so the policy's observation
 and goal, the reward, the termination and the critic input are recomputed from each
@@ -6,6 +6,10 @@ predicted state. Every quantity follows the environment's definition evaluated a
 ``mjx.forward`` of the state (a raw environment step reads body poses and actuator
 forces one substep early). The observation leaves out the accelerometer and the touch
 sensors, which depend on accelerations and contact forces rather than the state.
+
+The task is any imitation environment with the rodent's structure (a free root joint,
+hinge joints, the rodent's observation, reward and termination terms): the rodent and
+the fruit fly. Body names and reward parameters come from the environment's config.
 
 Small 3x3 products use ``mm`` / ``mv`` (broadcast multiply and sum): XLA fuses them,
 where batched 3x3 ``dot_general`` ops become many tiny GEMM launches on GPU.
@@ -25,7 +29,6 @@ from flax import struct
 from jax import Array
 from mujoco import mjx
 from vnl_playground.tasks import math_utils
-from vnl_playground.tasks.rodent import consts
 from vnl_playground.tasks.rodent.imitation import Imitation
 
 
@@ -213,7 +216,7 @@ class Reference:
     root_quat: Array  # (clips, indices, 4)
     joints: Array  # (clips, indices, nj)
     joints_vel: Array  # (clips, indices, nj)
-    bodies: Array  # (clips, indices, len(consts.BODIES), 3)
+    bodies: Array  # (clips, indices, len(config.bodies), 3)
 
     def at(self, clip: Array, index: Array) -> "Reference":
         return jax.tree.map(lambda x: x[clip, index], self)
@@ -230,7 +233,7 @@ def build_reference(task: Imitation, steps_per_frame: int) -> Reference:
             "reference_step": jnp.arange(n_index, dtype=jnp.int32),
         }
         r = task.get_current_reference_state(None, info)
-        bodies = jnp.stack([r.body_xpos(b) for b in consts.BODIES], -2)
+        bodies = jnp.stack([r.body_xpos(b) for b in task._config.bodies], -2)
         return Reference(
             r.root_position, r.root_quaternion, r.joints, r.joints_velocity, bodies
         )
@@ -255,10 +258,20 @@ _vector_to_local = jnp.vectorize(
 )
 _relative_quat = jnp.vectorize(brax_math.relative_quat, signature="(4),(4)->(4)")
 
-# Reward terms bounded by their weight (the others are costs).
-TRACKING_TERMS = (
-    "root_pos", "root_quat", "joints", "joints_vel", "bodies_pos", "end_eff", "torso_z_range"
-)  # fmt: skip
+
+def _is_tracking_term(params: Mapping[str, object]) -> bool:
+    """Tracking terms (Gaussians and the height range) are bounded by their weight; the
+    others are costs."""
+    return "exp_scale" in params or "healthy_z_range" in params
+
+
+def _height_body(task: Imitation, data: mjx.Data) -> int:
+    """The body whose height ``task._get_body_height`` reads (the rodent's torso, the
+    fly's thorax), found by evaluating it on body positions set to the body ids. The
+    environment expresses the appendage positions in this body's frame too."""
+    ids = jnp.arange(data.xpos.shape[0], dtype=jnp.float32)
+    xpos = jnp.zeros_like(data.xpos).at[:, 2].set(ids)
+    return int(task._get_body_height(data.replace(xpos=xpos)))
 
 
 def _sq(x: Array, axes: int | tuple[int, int] = -1) -> Array:
@@ -266,7 +279,7 @@ def _sq(x: Array, axes: int | tuple[int, int] = -1) -> Array:
 
 
 class Heads:
-    """Observation, goal, reward, termination and critic input of ``RodentImitation``."""
+    """Observation, goal, reward, termination and critic input of an imitation task."""
 
     def __init__(
         self,
@@ -297,30 +310,33 @@ class Heads:
         m = task.mj_model
         self.model = mjx.put_model(m, impl="jax")
         self.data0 = mjx.make_data(m, impl="jax")
+        # joint type 0 is mjJNT_FREE
+        assert m.jnt_type[0] == 0 and m.nq - 7 == m.nv - 6, (
+            "the heads need a free root joint followed by hinge or slide joints"
+        )
         self.nj, self.na, self.nu = m.nq - 7, m.na, m.nu
+        # MuJoCo length unit in millimetres (the fly's model is in cm), from gravity
+        self.mm_per_unit = 1e3 * 9.81 / abs(float(m.opt.gravity[2]))
         sfx = task._suffix
-        self.root_id = m.body(f"walker{sfx}").id
-        self.torso_id = m.body(f"torso{sfx}").id
-        self.body_ids = np.asarray([m.body(f"{b}{sfx}").id for b in consts.BODIES])
-        self.end_eff_ids = np.asarray(
-            [m.body(f"{b}{sfx}").id for b in consts.END_EFFECTORS]
-        )
-        self.end_eff_idx = np.asarray(
-            [consts.BODIES.index(b) for b in consts.END_EFFECTORS]
-        )
+        bodies, end_effs = list(cfg.bodies), list(cfg.end_effectors)
+        self.root_id = m.body(f"{cfg.root_body}{sfx}").id
+        self.torso_id = _height_body(task, self.data0)
+        self.body_ids = np.asarray([m.body(f"{b}{sfx}").id for b in bodies])
+        self.end_eff_ids = np.asarray([m.body(f"{b}{sfx}").id for b in end_effs])
+        self.end_eff_idx = np.asarray([bodies.index(b) for b in end_effs])
         self.site_id = int(m.sensor(f"velocimeter{sfx}").objid[0])
         assert self.site_id == int(m.sensor(f"gyro{sfx}").objid[0])
         self.site_body = int(m.site_bodyid[self.site_id])
         self.site_root = int(m.body_rootid[self.site_body])
 
-        # ``RodentEnv._get_proprioception`` without accelerometer and touch sensors
+        # ``_get_proprioception`` without accelerometer and touch sensors
         sizes = {
             "joint_angles": self.nj,
             "joint_ang_vels": self.nj,
             "actuator_ctrl": m.nv,
             "body_height": 1,
             "world_zaxis": 3,
-            "appendages_pos": 3 * len(consts.END_EFFECTORS),
+            "appendages_pos": 3 * len(end_effs),
             "velocimeter": 3,
             "gyro": 3,
             "prev_action": self.nu,
@@ -332,12 +348,12 @@ class Heads:
             jnp.float32,
         )
         self.obs_dim = sum(sizes.values())
-        nb = len(consts.BODIES)
+        nb = len(bodies)
         self.goal_dim = self.reference_length * (3 + 4 + self.nj + 3 * nb)
         self.state_dim = 13 + 2 * self.nj + self.na
         self.critic_dim = self.state_dim + self.nj + 3 * nb + 3 + 6 + self.goal_dim
         self.max_step_reward = sum(
-            self.reward_terms[k]["weight"] for k in TRACKING_TERMS
+            p["weight"] for p in self.reward_terms.values() if _is_tracking_term(p)
         )
 
     def reference_index(self, info: Mapping[str, Array]) -> tuple[Array, Array]:
@@ -345,15 +361,17 @@ class Heads:
         index = info["start_frame"] * self.steps_per_frame + info["reference_step"]
         return info["reference_clip"], index
 
-    def kinematics(self, S: State) -> Kinematics:
+    def kinematics(self, S: State, ctrl: Array) -> Kinematics:
         """Body poses, head-site velocimeter and gyro, and actuator joint forces, as
-        ``mjx.forward`` computes them at S on the environment's model."""
+        ``mjx.forward`` computes them at S on the environment's model. ``ctrl`` is the
+        action applied in the step to S (``info["action"]``): the forces of actuators
+        without activation dynamics (the fly's) depend on it."""
         qpos, qvel = S.qpos_qvel()
         batch = qpos.shape[:-1]
         m = self.model
 
-        def one(qpos: Array, qvel: Array, act: Array) -> Kinematics:
-            d = self.data0.replace(qpos=qpos, qvel=qvel, act=act)
+        def one(qpos: Array, qvel: Array, act: Array, ctrl: Array) -> Kinematics:
+            d = self.data0.replace(qpos=qpos, qvel=qvel, act=act, ctrl=ctrl)
             d = mjx.kinematics(m, d)
             d = mjx.com_pos(m, d)
             d = mjx.tendon(m, d)
@@ -375,12 +393,14 @@ class Heads:
                 d.qfrc_actuator,
             )
 
-        flat = [x.reshape((-1, x.shape[-1])) for x in (qpos, qvel, S.act)]
+        # an explicit batch size: the fly's ``act`` is empty (no actuator dynamics)
+        n = math.prod(batch)
+        flat = [x.reshape((n, x.shape[-1])) for x in (qpos, qvel, S.act, ctrl)]
         out = jax.vmap(one)(*flat)
         return jax.tree.map(lambda x: x.reshape((*batch, *x.shape[1:])), out)
 
     def bodies(self, fk: Kinematics) -> Array:
-        """Positions of ``consts.BODIES`` (..., nb, 3)."""
+        """Positions of the config's ``bodies`` (..., nb, 3)."""
         return fk.xpos[..., self.body_ids, :]
 
     def proprioception(self, S: State, fk: Kinematics, prev_action: Array) -> Array:
@@ -447,7 +467,6 @@ class Heads:
         def gauss(name: str, sq: Array) -> Array:
             return p[name]["weight"] * jnp.exp(-0.5 * sq / p[name]["exp_scale"] ** 2)
 
-        lo, hi = p["torso_z_range"]["healthy_z_range"]
         power = math_utils.absolute_actuator_power(S.qpos_qvel()[1], fk.qfrc_actuator)
         terms = {
             "root_pos": gauss(
@@ -460,14 +479,19 @@ class Heads:
             "end_eff": gauss(
                 "end_eff", _sq(bp[..., ee, :] - r.bodies[..., ee, :], (-1, -2))
             ),
-            "torso_z_range": p["torso_z_range"]["weight"]
-            * ((torso_z >= lo) & (torso_z <= hi)).astype(jnp.float32),
             "control_cost": -p["control_cost"]["weight"] * _sq(action),
             "control_diff_cost": -p["control_diff_cost"]["weight"] * _sq(action - last),
             "energy_cost": -p["energy_cost"]["weight"]
             * jnp.minimum(power, p["energy_cost"]["max_value"]),
         }
-        return reduce(operator.add, (terms[k] for k in p)), terms
+        # the height range (``torso_z_range``, the fly's ``thorax_z_range``)
+        for name, params in p.items():
+            if "healthy_z_range" in params:
+                lo, hi = params["healthy_z_range"]
+                in_range = (torso_z >= lo) & (torso_z <= hi)
+                terms[name] = params["weight"] * in_range.astype(jnp.float32)
+        terms = {k: terms[k] for k in p}
+        return reduce(operator.add, terms.values()), terms
 
     def termination_errors(
         self, S: State, fk: Kinematics, r: Reference

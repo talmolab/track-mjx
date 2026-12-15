@@ -27,7 +27,7 @@ from omegaconf import DictConfig
 from vnl_playground.tasks.wrappers import TrackMjxObsWrapper
 
 from track_mjx import training_wrappers
-from track_mjx.agent.supermimic import optim
+from track_mjx.agent.supermimic import mirror, optim
 from track_mjx.agent.supermimic.heads import Heads, Reference, State
 from track_mjx.agent.supermimic.networks import (
     MLP,
@@ -206,6 +206,10 @@ class SuperMimic:
         )
         self.pi_net = intention_network(nc, h.nu)
         self.critic_net = MLP(tuple(nc.critic_layer_sizes), 1, dtype=dtype)
+        # left-right mirror (xmimic v2): a mirror-tied policy, mirrored world-model windows
+        self.mirror = mirror.Mirror(task, h)
+        self.pi_maps = self.mirror.policy_maps(nc)
+        self.n_wm_mirror = round(tc.wm_mirror_frac * tc.wm_batch)
         # the first noise_free_frac of the envs collect without action noise
         n_free = round(tc.noise_free_frac * tc.num_envs)
         envs = jnp.arange(tc.num_envs)
@@ -228,6 +232,7 @@ class SuperMimic:
         k_wm, k_pi, k_v, key = jax.random.split(key, 4)
         wm_params = self.wm_net.init(k_wm, jnp.zeros((1, self.wm_dims[0])))
         pi_params = init_policy(self.pi_net, k_pi, h.obs_dim, h.goal_dim)
+        pi_params = mirror.project_params(pi_params, self.pi_maps, init=True)
         critic_params = self.critic_net.init(k_v, jnp.zeros((1, h.critic_dim)))
         dims = (h.obs_dim, h.goal_dim, *self.wm_dims, h.critic_dim)
         norms = Norms(*(Norm.init(d) for d in dims))
@@ -320,8 +325,11 @@ class SuperMimic:
             S = State.from_data(d.qpos, d.qvel, d.act)
             goal, obs = self.inputs(envs.state)
             obs = obs + h.noise(k_obs, obs.shape)
-            obs_norm = ts.norms.obs.update(obs, max_count)
+            # the tied policy's normalizers: statistics of the data and its mirror image
+            mir = self.mirror
+            obs_norm = mirror.project_norm(ts.norms.obs.update(obs, max_count), mir.obs)
             goal_norm = ts.norms.goal.update(goal, max_count)
+            goal_norm = mirror.project_norm(goal_norm, mir.goal)
             policy = Policy(ts.pi_params, obs_norm, goal_norm)
             a = self.act(policy, obs, goal, k_lat, deterministic=False)[0]
             a = a + self.noise_scale[:, None] * jax.random.normal(k_act, a.shape)
@@ -381,7 +389,8 @@ class SuperMimic:
         return ts, envs, buf, jax.tree.map(jnp.sum, m)
 
     def windows(self, buf: Buffer, key: Array) -> Window:
-        """A batch of world-model training windows from random times and envs."""
+        """A batch of world-model training windows from random times and envs, the first
+        ``wm_mirror_frac`` of them mirrored left-right."""
         tc, h = self.tc, self.heads
         B, k = tc.wm_batch, tc.wm_window
         r1, r2 = jax.random.split(key)
@@ -393,7 +402,12 @@ class SuperMimic:
         alive = jnp.cumprod(jnp.concatenate((jnp.ones((B, 1)), not_done), -1), -1)
         S0 = State.unflatten(buf.data.s[rows[:, 0], env], h.nj, h.na)
         T = State.unflatten(w.s1, h.nj, h.na)
-        return Window(S0, T, w.a, alive * w.valid.astype(jnp.float32))
+        win = Window(S0, T, w.a, alive * w.valid.astype(jnp.float32))
+        mir, n = self.mirror, self.n_wm_mirror
+        mirrored = Window(
+            mir.state(S0), mir.state(T), mirror.apply(w.a, mir.act), win.mask
+        )
+        return jax.tree.map(lambda x, y: jnp.concatenate((y[:n], x[n:])), win, mirrored)
 
     def error_scale(self, norms: Norms) -> Array:
         """Per-component world-model error scale: the increments' running std, floored."""
@@ -494,7 +508,9 @@ class SuperMimic:
             key, nz_t, i1, probe_t = x
             a, kl = self.act(policy, o, g, key, deterministic=False)
             S1 = self.wm_step(ts.wm_params, norms, S, a)
-            S1, a = optim.clip_row_grad((S1, a), probe_t, tc.state_grad_clip, row_scale)
+            S1, a = optim.clip_row_grad(
+                (S1, a), probe_t, tc.state_grad_clip_rel, row_scale
+            )
             fk1 = h.kinematics(S1, a)
             o1 = h.proprioception(S1, fk1, a_last) + nz_t
             g1 = h.goal(S1, fk1, ref, clip, i1)
@@ -509,7 +525,9 @@ class SuperMimic:
         d = h.soft_termination(S, fk, r_t)
         alive = jnp.cumprod(1 - d, 0)
         c_t = jnp.concatenate((jnp.ones_like(alive[:1]), alive[:-1]), 0)
-        disc = tc.discounting ** jnp.arange(H, dtype=jnp.float32)[:, None]
+        # the actor's own discount of imagined rewards (xmimic v2's ``--pi_gam``); the
+        # bootstrap keeps discounting ** H
+        disc = tc.actor_discounting ** jnp.arange(H, dtype=jnp.float32)[:, None]
         fk_H = jax.tree.map(lambda x: x[-1], fk)
         x_H = h.critic_features(S_H, fk_H, ref.at(clip, idx[-1]), G[-1])
         v_H = apply_mlp(self.critic_net, ts.critic_params, norms.critic.normalize(x_H))
@@ -543,8 +561,12 @@ class SuperMimic:
         probe = jnp.zeros((tc.horizon, len(optim.ROW_CLIP_STATS)))
         grad_fn = jax.value_and_grad(loss_fn, argnums=(0, 1), has_aux=True)
         (loss, im), (grads, clip_stats) = grad_fn(ts.pi_params, probe)
+        # a tied gradient gives a tied step; projecting the step's result removes the
+        # float rounding
+        grads = mirror.project_params(grads, self.pi_maps)
         old = (ts.pi_params, ts.pi_opt)
         new, gn = apply_update(self.tx_pi, old, grads, rates.pi_lr)
+        new = (mirror.project_params(new[0], self.pi_maps), new[1])
         params, opt = jax.tree.map(
             lambda a, b: jnp.where(jnp.isfinite(gn), a, b), new, old
         )

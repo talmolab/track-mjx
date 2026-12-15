@@ -145,6 +145,7 @@ train_setup:
     wm_window: 8                      # Autoregressive window length
     wm_batches: 10                    # Updates per iteration
     wm_batch: 2048
+    wm_mirror_frac: 0.5               # Share of each batch mirrored left-right (xmimic)
     error_floor:                      # Floors on the per-component error scale
       pos: 1.0e-3
       rot: 5.0e-3
@@ -178,11 +179,13 @@ train_setup:
     policy_lr_mult: 4.0               # Policy learning rate = learning_rate x this until ...
     policy_lr_decay_return: 0.75      # ... the training episode return / max reaches this,
     policy_lr_decay_len: 300          # then it ramps linearly to learning_rate over this many iterations
-    # Max norm of each imagined trajectory's return gradient with respect to every
-    # imagined state and action. 40 is the 99th percentile of these norms once the
-    # policy tracked, measured on Rat v2 with torque control (supermimic-mjx exp23);
-    # the run logs training/pi/state_grad_norm_p99 to check it for the rodent.
-    state_grad_clip: 40.0
+    # xmimic v2's imagined-gradient pair (supermimic-mjx exp28): each imagined
+    # trajectory's return gradient with respect to every imagined state and action is
+    # clipped to this multiple of the batch median of these norms, at every step ...
+    state_grad_clip_rel: 2.0
+    # ... and the actor discounts imagined rewards by this per step (the critic, its
+    # targets and the horizon bootstrap keep ``discounting``)
+    actor_discounting: 1.02
 
 # =============================================================================
 # Logging Configuration

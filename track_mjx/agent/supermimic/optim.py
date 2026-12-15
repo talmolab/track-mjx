@@ -3,7 +3,8 @@
 ``newton_schulz`` and ``scale_by_muon`` follow xmimic (github.com/nico-bohlinger/xmimic,
 MIT, Copyright (c) 2026 Nico Bohlinger), which reproduces ``torch.optim.Muon`` with
 ``adjust_lr_fn="match_rms_adamw"``. ``clip_row_grad`` is a JAX version of
-``ClipRowGrad`` in muscle-supermimic (github.com/kaibohex/muscle-supermimic).
+``ClipRowGrad`` in muscle-supermimic (github.com/kaibohex/muscle-supermimic), with the
+bound relative to the batch median as in xmimic v2 (``--pi_gclip``).
 """
 
 from collections.abc import Callable, Mapping
@@ -110,44 +111,45 @@ ROW_CLIP_STATS = ("clip_frac", "norm_p50", "norm_p99", "norm_max")
 
 
 @jax.custom_vjp
-def _row_clip(xs: object, probe: Array, scale: Array, max_norm: Array) -> object:
-    del probe, scale, max_norm
+def _row_clip(xs: object, probe: Array, scale: Array, rel: Array) -> object:
+    del probe, scale, rel
     return xs
 
 
 def _row_clip_fwd(
-    xs: object, probe: Array, scale: Array, max_norm: Array
+    xs: object, probe: Array, scale: Array, rel: Array
 ) -> tuple[object, tuple[Array, Array]]:
     del probe
-    return xs, (scale, max_norm)
+    return xs, (scale, rel)
 
 
 def _row_clip_bwd(
     res: tuple[Array, Array], gs: object
 ) -> tuple[object, Array, Array, Array]:
-    scale, max_norm = res
+    scale, rel = res
     sq = sum(
         jnp.sum(jnp.square(g.reshape(g.shape[0], -1)), -1) for g in jax.tree.leaves(gs)
     )
     norm = scale * jnp.sqrt(sq)
-    k = jnp.minimum(max_norm / jnp.maximum(norm, 1e-30), 1.0)
+    k = jnp.minimum(rel * jnp.median(norm) / jnp.maximum(norm, 1e-30), 1.0)
     clipped = jax.tree.map(
         lambda g: g * k.reshape((-1,) + (1,) * (g.ndim - 1)).astype(g.dtype), gs
     )
     stats = jnp.stack(
         ((k < 1).mean(), jnp.median(norm), jnp.percentile(norm, 99.0), norm.max())
     )
-    return clipped, stats, jnp.zeros_like(scale), jnp.zeros_like(max_norm)
+    return clipped, stats, jnp.zeros_like(scale), jnp.zeros_like(rel)
 
 
 _row_clip.defvjp(_row_clip_fwd, _row_clip_bwd)
 
 
-def clip_row_grad[T](xs: T, probe: Array, max_norm: float, scale: Array | float) -> T:
+def clip_row_grad[T](xs: T, probe: Array, rel: float, scale: Array | float) -> T:
     """Identity on a tuple of (B, ...) arrays whose backward pass rescales row b's
-    gradient (over all arrays, times ``scale``) to a norm of at most ``max_norm``. With
-    a loss that averages B trajectories, ``scale = B`` measures each trajectory's own
-    objective. A backward pass has no outputs, so its ``ROW_CLIP_STATS`` leave as the
-    gradient of ``probe`` (zeros of shape (4,), unused by the forward value)."""
-    scale, max_norm = jnp.asarray(scale, jnp.float32), jnp.float32(max_norm)
-    return cast("T", _row_clip(xs, probe, scale, max_norm))
+    gradient (over all arrays, times ``scale``) to a norm of at most ``rel`` times the
+    median of the B rows' norms. With a loss that averages B trajectories, ``scale = B``
+    measures each trajectory's own objective. A backward pass has no outputs, so its
+    ``ROW_CLIP_STATS`` leave as the gradient of ``probe`` (zeros of shape (4,), unused
+    by the forward value)."""
+    scale, rel_ = jnp.asarray(scale, jnp.float32), jnp.float32(rel)
+    return cast("T", _row_clip(xs, probe, scale, rel_))

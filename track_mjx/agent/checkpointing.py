@@ -34,6 +34,7 @@ from track_mjx.agent.ff_ppo import ppo_networks as ff_ppo_networks
 from track_mjx.agent.observation_utils import get_obs_shape
 from track_mjx.agent.recurrent_ppo import losses as recurrent_ppo_losses
 from track_mjx.agent.recurrent_ppo import networks as recurrent_ppo_networks
+from track_mjx.agent.supermimic import networks as supermimic_networks
 
 
 @flax.struct.dataclass
@@ -312,6 +313,8 @@ def make_abstract_policy(
     Returns:
         Tuple of (normalizer_state, policy_params) with correct structure.
     """
+    if cfg.network_config.get("arch_name") == "supermimic":
+        return supermimic_networks.abstract_policy(cfg.network_config, seed)
     ppo_network = make_ppo_network_from_cfg(cfg)
     key_policy, key_value = jax.random.split(jax.random.key(seed))
 
@@ -449,6 +452,13 @@ def load_inference_fn(
         For feedforward: Inference function (obs, rng) -> (action, extras).
         For recurrent: Inference function (obs, hidden, rng) -> (action, extras, new_hidden).
     """
+    if cfg.network_config.get("arch_name") == "supermimic":
+        make_policy = supermimic_networks.make_inference_fn(
+            cfg.network_config, cfg.env_config.reference_length
+        )
+        return make_policy(
+            policy_params, deterministic=deterministic, get_activation=get_activation
+        )
     ppo_network = make_ppo_network_from_cfg(cfg)
     arch_name = cfg.network_config.get("arch_name")
     if arch_name is None:

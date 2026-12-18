@@ -1,0 +1,87 @@
+# @package _global_
+# Recurrent (GRU-512) policy head + wider critic / visual feature on the vision-
+# only sparse maze forage task (the env, reward and frozen prior of
+# dmpo_maze_forage). Deltas: policy_head_rnn gru mlp[512]/hidden[512] with f16
+# stored hidden; value_hidden 512 -> 1024 x4; vision_feature_size 32 -> 64 with
+# conv channels unchanged at [4,8,16,32]; batch 1024 -> 512; sequence_length 101
+# -> 120 (= rnn_bptt_length 20 + n_step 100); sgd_steps_per_rollout pinned to
+# 50; max_replay_size 2,355,200 -> 1,843,200 (900 steps/env x 2048 envs).
+# Foraging 20 treats in a fixed maze needs memory a feedforward policy
+# structurally lacks (which corridors are already stripped, which way it came
+# from); the same GRU head on the same 32x32 binocular CNN torso and frozen
+# prior is the best pure-sparse-from-scratch recipe on the gap task. The walls
+# are also rebuilt as a centre-to-centre lattice (corridors up to 78.8 mm wider
+# at junctions, +0.60 m^2 of floor, flush corners; free cells, spawn cells and
+# treat cells unchanged). CLAIM DISCIPLINE: head type, head width, critic width
+# and visual feature width change at once, plus batch, replay depth and the
+# walls, so a win over the feedforward arm supports 'the recurrent+wider package
+# helps' (n=1 seed), NOT 'recurrence helps'; attribution needs an L-sweep or a
+# GRU-only arm at the feedforward widths.
+#
+# Variant of maze_gen1_prior_mlp: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=maze/<file name>
+defaults:
+  - maze_gen1_prior_mlp
+  - _self_
+
+network_config:
+  # Recurrent policy head. CNN + task_obs + proprio ->
+  # Dense(512)+LayerNorm+silu -> GRU(512) -> zero-init residual Dense. The
+  # zero-init is what preserves the warm-start graft: residual == 0 for ANY
+  # hidden state and ANY upstream width, so the step-0 policy is still exactly
+  # the frozen prior->decoder pipeline. `anchor_invariant_probe r_anchor=1.0000
+  # action_mse=0.0000` at startup is the gate on that and must read 1.0000 here.
+  #
+  # 512 rather than 256 because the head is one of the two places widening
+  # is nearly free: per loss point the whole MLP+GRU+critic widening costs ~49 KB
+  # of retained activation against the CNN's 421 KB.
+  #
+  # store_dtype is the REPLAY dtype for the per-step hidden; the live hidden runs
+  # f32 end to end. The replay leaf auto-sizes from hidden_sizes, so 512 units
+  # cost exactly 512*2 = 1024 B/transition -- no constant to keep in sync.
+  policy_head_rnn:
+    cell: gru
+    mlp_layers: [512]
+    hidden_sizes: [512]
+    store_dtype: float16
+transfer:
+  # NO `mode` KEY, deliberately. This block is consumed by the kl-anchor entry,
+  # which reads only prior_checkpoint_path, prior_checkpoint_step and
+  # warm_start_dmpo_checkpoint from it and never looks at `mode` (it does NOT read
+  # highlvl_obs_key / decoder_obs_key either; those are consumed elsewhere). A
+  # `mode: kl_anchor_b_aggressive` value would be worse than inert: the plain
+  # high-level entry reads transfer.mode and accepts only ("", "prior_decoder",
+  # "from_scratch"), so it would raise `Unknown transfer.mode` if this config were
+  # pointed at it. An absent key reads as "" there.
+  # The "combined" prior (checkpoint metadata name `prior_combined_gap_v1`),
+  # distilled over clip_set=all of the reference clips. Resolved under
+  # DMPO_PRIOR_ROOT; the directory name under it is the manifest id, so the same
+  # weights are restored whichever alias an older config used (the startup
+  # `anchor_invariant_probe r_anchor=1.0000` gate would catch a mismatch).
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260407_183223_056788
+  prior_checkpoint_step: null
+train_config:
+  num_timesteps: 1_000_000_000
+  # 101 = n_step + 1, REQUIRED by store_next_observation: false below --
+  # the bootstrap state is read from observation[:, 100] instead of from a
+  # stored next_observation, and DMPOConfig raises if the two disagree.
+  # For the recurrent head, sequence_length == rnn_bptt_length + n_step is
+  # enforced fail-loud by the recurrent learner. n_step stays 100 (the return
+  # horizon), so seq = 120. L=20 is the MEMORY horizon: 200 ms at ctrl_dt 0.01.
+  # NOTE rnn_bptt_length=1 would also satisfy the guard while training the GRU on
+  # a one-step BPTT -- passing the check is not evidence the horizon is right.
+  rnn_bptt_length: 20
+  sequence_length: 120
+logging_config:
+  exp_name: maze_b1_rnn
+  notes: "Recurrent (GRU-512) policy head + wider critic / visual feature on the vision-only sparse maze forage task (the env, reward and frozen prior of dmpo_maze_forage). Deltas: policy_head_rnn gru mlp[512]/hidden[512] with f16 stored hidden; value_hidden 512 -> 1024 x4; vision_feature_size 32 -> 64 with conv channels unchanged at [4,8,16,32]; batch 1024 -> 512; sequence_length 101 -> 120 (= rnn_bptt_length 20 + n_step 100); sgd_steps_per_rollout pinned to 50; max_replay_size 2,355,200 -> 1,843,200 (900 steps/env x 2048 envs)."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir, for two independent reasons: (1) an FF param tree
+# cannot be restored into a recurrent one (the entry point raises a named
+# ValueError), and (2) a reused dir's wandb_state.json would silently resume
+# this arm into the old arm's wandb run.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/maze_b1_rnn

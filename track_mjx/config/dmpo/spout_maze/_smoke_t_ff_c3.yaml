@@ -1,0 +1,53 @@
+# @package _global_
+# 3M-step smoke of the FF + privileged-critic spout-maze arm in the T MAZE. NOT
+# an experiment arm. Equals mm_l0a_ff_c3.yaml with these deltas:
+# env_config.maze_shape 'T' (the lab's mouse T maze x2.5,
+# spout_geometry.build_t_maze; the t_* keys below are the TMazeSpec defaults,
+# listed for the record); appear_distance 0.70 (>= every in-arm distance to the
+# spout, max 0.5575, so the choice locks on arm ENTRY, |x| > 0.155); num_envs
+# 2048 -> 256, max_replay_size 1_843_200 -> 230_400 (900 steps/env, as
+# _smoke_ff_c3), num_timesteps 3M, eval_every_steps 1M; checkpoint_dir /
+# exp_name / notes; eval_render_config top camera re-framed for the 1.625 x 2.75
+# m T. The Y-maze keys (stem_length, arm_length, arm_angle_deg, corridor_width,
+# treat_inset) are unused by the T; wall_thickness 0.15 is the Y's and only sets
+# the texture pitch here. For T runs trial_timeout_steps is 1500 (15 s; 800 for
+# the Y) and eval_render_config.episode_length is 3000 (a full 30 s episode).
+#
+# Variant of mm_l0a_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=spout_maze/<file name>
+defaults:
+  - mm_l0a_ff_c3
+  - _self_
+
+env_config:
+  # --- T maze : TMazeSpec defaults, listed for the record ---
+  maze_shape: "T"
+  t_corridor_width: 0.25
+  t_segment_length: 0.50
+  t_n_stem_segments: 5
+  t_arm_length: 0.6875
+  t_spout_offset: 0.10
+  t_wall_thickness: 0.05
+  t_entry_margin: 0.03
+  appear_distance: 0.70
+  trial_timeout_steps: 1500  # 15 s for T runs (Y arms keep 800)
+train_config:
+  num_envs: 256
+  num_timesteps: 3_000_000
+  max_replay_size: 230_400
+  eval_every_steps: 1_000_000
+logging_config:
+  exp_name: _smoke_t_ff_c3
+  notes: "3M-step smoke of the FF + privileged-critic spout-maze arm in the T MAZE. NOT an experiment arm."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/_smoke_t_ff_c3
+eval_render_config:
+  cameras:
+    # The panels are TRACKING cameras (centred on the rat, not on the maze), fovy 45 deg, 640x480:
+    # the visible half-height is ~0.414 * distance. From the start pose the far (top) wall is
+    # 2.55 m up the image and from an arm end the back wall is 2.68 m down, so the whole
+    # 1.625 x 2.75 m T stays in frame only from distance ~6.5 up. 4.0 would frame it from the
+    # maze centre but cut the junction and arms off from the start pose.
+    - {label: "top",   elevation: -90, azimuth: 90, distance: 7.0}
+    - {label: "close", elevation: -70, azimuth: 90, distance: 0.6}
+  episode_length: 3000  # a full 30 s episode for T runs

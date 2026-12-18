@@ -1,0 +1,58 @@
+# @package _global_
+# The gen1 counterpart of maze_p1_gen0_prior: ONLY the frozen prior changes
+# (gen0 260414_072827_774853 -> gen1 260827_153154_576196), plus
+# exp_name/checkpoint_dir and the budget (1B -> 500M). Architecture, env
+# geometry, reward and learner are untouched, so gen1-vs-gen0 on this task is a
+# one-variable comparison; compare at matched steps (500M), not at each arm's
+# final.
+#
+# Variant of maze_gen1_prior_mlp: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=maze/<file name>
+defaults:
+  - maze_gen1_prior_mlp
+  - _self_
+
+network_config:
+  # Recurrent policy head. CNN + task_obs + proprio ->
+  # Dense(512)+LayerNorm+silu -> GRU(512) -> zero-init residual Dense. The
+  # zero-init is what preserves the warm-start graft: residual == 0 for ANY
+  # hidden state and ANY upstream width, so the step-0 policy is still exactly
+  # the frozen prior->decoder pipeline. `anchor_invariant_probe r_anchor=1.0000
+  # action_mse=0.0000` at startup is the gate on that and must read 1.0000 here.
+  #
+  # 512 rather than 256 because the head is one of the two places widening
+  # is nearly free: per loss point the whole MLP+GRU+critic widening costs ~49 KB
+  # of retained activation against the CNN's 421 KB.
+  #
+  # store_dtype is the REPLAY dtype for the per-step hidden; the live hidden runs
+  # f32 end to end. The replay leaf auto-sizes from hidden_sizes, so 512 units
+  # cost exactly 512*2 = 1024 B/transition -- no constant to keep in sync.
+  policy_head_rnn:
+    cell: gru
+    mlp_layers: [512]
+    hidden_sizes: [512]
+    store_dtype: float16
+train_config:
+  # 101 = n_step + 1, REQUIRED by store_next_observation: false below --
+  # the bootstrap state is read from observation[:, 100] instead of from a
+  # stored next_observation, and DMPOConfig raises if the two disagree.
+  # For the recurrent head, sequence_length == rnn_bptt_length + n_step is
+  # enforced fail-loud by the recurrent learner. n_step stays 100 (the return
+  # horizon), so seq = 120. L=20 is the MEMORY horizon: 200 ms at ctrl_dt 0.01.
+  # NOTE rnn_bptt_length=1 would also satisfy the guard while training the GRU on
+  # a one-step BPTT -- passing the check is not evidence the horizon is right.
+  rnn_bptt_length: 20
+  sequence_length: 120
+logging_config:
+  exp_name: maze_gen1_prior_rnn
+  notes: "The gen1 counterpart of maze_p1_gen0_prior: ONLY the frozen prior changes (gen0 260414_072827_774853 -> gen1 260827_153154_576196), plus exp_name/checkpoint_dir and the budget (1B -> 500M). Architecture, env geometry, reward and learner are untouched, so gen1-vs-gen0 on this task is a one-variable comparison; compare at matched steps (500M), not at each arm's final."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir, for two independent reasons: (1) an FF param tree
+# cannot be restored into a recurrent one (the entry point raises a named
+# ValueError), and (2) a reused dir's wandb_state.json would silently resume
+# this arm into the old arm's wandb run.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/maze_gen1_prior_rnn

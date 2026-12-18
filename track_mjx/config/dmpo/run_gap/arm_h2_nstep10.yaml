@@ -1,0 +1,36 @@
+# @package _global_
+# use_n_step false -> true with n_step=10 (n = min(n_step, sequence_length) =
+# 10). With use_n_step off the learner does single-step TD on the t=0 slice and
+# discards the other 49 timesteps of every sampled sequence. This is the
+# structural asymmetry against PPO, whose advantage comes from realized returns
+# via GAE (unroll 10, lambda 0.95) and directly encodes 'this action made you
+# fall 40 steps later', while DMPO's Q is its ENTIRE improvement signal and was
+# a 1-step bootstrap through a critic that cannot see torso_z or world_zaxis.
+# Costs no extra data: the length-50 sequence is already in every batch.
+#
+# Variant of frozen_prior_vel08: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - frozen_prior_vel08
+  - _self_
+
+train_config:
+  num_timesteps: 100_000_000
+  # ---- MPO overrides of the base config -------------------------------------
+  # The MO-MPO action penalty is `-||a||` over ALL action magnitudes, not just
+  # the out-of-bound part as in Acme. Its normalized weights are ADDED to the MPO
+  # weights, so ~half the cross-entropy weight mass pushes actions toward zero --
+  # directly anti-correlated with the large-amplitude torques a gap jump needs.
+  use_n_step: true
+  n_step: 10
+logging_config:
+  exp_name: arm_h2_nstep10
+  notes: "use_n_step false -> true with n_step=10 (n = min(n_step, sequence_length) = 10). With use_n_step off the learner does single-step TD on the t=0 slice and discards the other 49 timesteps of every sampled sequence. This is the structural asymmetry against PPO, whose advantage comes from realized returns via GAE (unroll 10, lambda 0.95) and directly encodes 'this action made you fall 40 steps later', while DMPO's Q is its ENTIRE improvement signal and was a 1-step bootstrap through a critic that cannot see torso_z or world_zaxis."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_h2_nstep10
+eval_render_config:
+  episode_length: 1000

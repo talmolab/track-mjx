@@ -1,0 +1,58 @@
+# @package _global_
+# Pure-sparse-from-scratch recipe with the RNN package: GRU-256 policy head (mlp
+# [256] -> GRU [256] -> zero-init residual, hidden stored f16 in replay) +
+# R2D2-style short-BPTT learner (rnn_bptt_length=20 loss points per sequence,
+# per-point n-step bootstrap from the stored hidden at t+n) + sequence_length
+# 120 (= L 20 + n 100) + K 50 -> 10 (each update is ~L x the FF E-step;
+# 10x1024x20 = 204,800 loss-point visits per rollout = 4x the FF baseline) +
+# max_replay_size 1,945,600 (= 950 steps/env x 2048; 4.25 KB/transition with the
+# f16 hidden, ~8.5 GB). Not one-factor against the feedforward arms: compare at
+# package level. Prior and decoder stay frozen; no warm start and no behavior
+# mix (both are unsupported with the RNN head and raise). Recurrent eval is
+# implemented (deterministic mode, zeros-init hidden, done-reset): judge on eval
+# crossings plus the rnn/hidden_* training diagnostics. 300M budget.
+#
+# Variant of arm_r2_rnn_k50: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_r2_rnn_k50
+  - _self_
+
+train_config:
+  # batch_size 1024 -> 256. With the [B, L] loss points folded into the batch,
+  # every learner intermediate scales with B*L: at B=1024 that is 20,480 loss
+  # points -- 20x the FF path's batch -- and smoke runs OOMed (8.96 then 7.19 GiB
+  # allocations; the sequential-map fix for the E-step/bootstrap cuts forward
+  # peaks but cannot cut BACKWARD storage for the critic-loss grad and the BPTT
+  # unroll). B=256 divides all of it by 4: B*L = 5,120 loss points/update, and
+  # K=10 x 256 x L=20 = 51,200 loss-state visits per rollout = EXACTLY the FF
+  # baseline's K=50 x 1024 revisit rate.
+  batch_size: 256
+  # Replay depth under the fatter transition. The f16 GRU-256 hidden adds 512 B:
+  # 3.75 -> 4.25 KB/transition (+13.3%, pre-smoke estimate; verify against the
+  # startup "Replay transition size" line). 1,945,600 = 950 steps/env x 2048 envs
+  # EXACTLY = 19 rollouts of history (feedforward baseline: 23) at ~8.5 GB,
+  # leaving 950 - 120 + 1 = 831 valid sequence starts per env (feedforward:
+  # 1050). Same ~8-9 GB buffer budget as the feedforward baseline on the 32.6 GiB
+  # card; measure at smoke and shrink first if the non-buffer side grew.
+  max_replay_size: 1_945_600
+  # K 50 -> 10. Each recurrent update costs ~L x the FF E-step
+  # (num_samples=20 critic-CNN applies PER loss point: 20 x 1024 x 20 ~ 410k
+  # critic forwards/update at L=20). K=10 holds per-rollout loss-point
+  # visits to 10 x 1024 x 20 = 204,800 = 4x the FF baseline's 51,200 at ~4x
+  # the SGD FLOPs -- reuse per rare rewarding transition goes UP while
+  # wall-clock stays bounded. Reserve lever (not used here): split the critic
+  # into encode(obs)/head(emb, a) so the 20 samples share one CNN embedding.
+  sgd_steps_per_rollout: 10
+logging_config:
+  exp_name: arm_r1_rnn_puresparse
+  notes: "Pure-sparse-from-scratch recipe with the RNN package: GRU-256 policy head (mlp [256] -> GRU [256] -> zero-init residual, hidden stored f16 in replay) + R2D2-style short-BPTT learner (rnn_bptt_length=20 loss points per sequence, per-point n-step bootstrap from the stored hidden at t+n) + sequence_length 120 (= L 20 + n 100) + K 50 -> 10 (each update is ~L x the FF E-step; 10x1024x20 = 204,800 loss-point visits per rollout = 4x the FF baseline) + max_replay_size 1,945,600 (= 950 steps/env x 2048; 4.25 KB/transition with the f16 hidden, ~8.5 GB)."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir for a recurrent head: restoring an FF run's
+# checkpoints into the recurrent param tree fails (the entry point wraps that
+# failure in a pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_r1_rnn_puresparse

@@ -1,0 +1,43 @@
+# @package _global_
+# n_step=100 AND critic_use_proprio: a long return together with a body-state-
+# aware critic, as in the reference implementation. Completes the 2x2 of n-step
+# length x proprio-aware critic.
+#
+# Variant of frozen_prior_vel08: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - frozen_prior_vel08
+  - _self_
+
+network_config:
+  critic_use_proprio: true
+train_config:
+  sequence_length: 101  # n_step + 1: bootstrap comes from observation[:, 100]
+  # Compressed replay: next_observation is not stored. The bootstrap state,
+  # and the KL anchor the policy loss reads there, come from the sequence
+  # itself, so it must reach one step past the n-step window.
+  store_next_observation: false
+  # ---- MPO overrides of the base config -------------------------------------
+  # The MO-MPO action penalty is `-||a||` over ALL action magnitudes, not just
+  # the out-of-bound part as in Acme. Its normalized weights are ADDED to the MPO
+  # weights, so ~half the cross-entropy weight mass pushes actions toward zero --
+  # directly anti-correlated with the large-amplitude torques a gap jump needs.
+  use_n_step: true
+  n_step: 100
+logging_config:
+  exp_name: arm_i1_nstep100_proprio
+  notes: "n_step=100 AND critic_use_proprio: a long return together with a body-state-aware critic, as in the reference implementation. Completes the 2x2 of n-step length x proprio-aware critic."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_i1_nstep100_proprio
+eval_render_config:
+  # 50 fps against a 100 Hz control rate (ctrl_dt: 0.01) = deliberate HALF-SPEED
+  # playback (real time would be 100), so take-off and touchdown around a gap are
+  # easy to inspect: at real time a jump is over in a handful of frames and is
+  # easy to misread as a stumble. Every frame is still rendered -- this changes
+  # only the container's playback rate, not what is simulated or recorded.
+  fps: 50
+  episode_length: 1000

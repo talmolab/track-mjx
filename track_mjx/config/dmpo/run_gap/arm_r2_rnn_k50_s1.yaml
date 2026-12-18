@@ -1,0 +1,25 @@
+# @package _global_
+# Seed repeat (seed 1) of the K=50 recurrent arm (r2_rnn_k50 in this directory);
+# the recipe is identical except seed, exp_name and checkpoint_dir. Tests seed-
+# robustness of the RNN-package result against the feedforward arm at matched
+# steps (n=1 per side otherwise).
+#
+# Variant of arm_r2_rnn_k50: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_r2_rnn_k50
+  - _self_
+
+logging_config:
+  exp_name: arm_r2_rnn_k50_s1
+  notes: "Seed repeat (seed 1) of the K=50 recurrent arm (r2_rnn_k50 in this directory); the recipe is identical except seed, exp_name and checkpoint_dir. Tests seed-robustness of the RNN-package result against the feedforward arm at matched steps (n=1 per side otherwise)."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir for a recurrent head: restoring an FF run's
+# checkpoints into the recurrent param tree fails (the entry point wraps that
+# failure in a pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_r2_rnn_k50_s1
+seed: 1

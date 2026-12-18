@@ -1,0 +1,33 @@
+# @package _global_
+# Ablation D with contact margin -0.002: a geom must sink at least 2 mm below
+# the floor surface to end the episode. Otherwise mm_fmt_D_contact_ff.
+#
+# Full maze (RodentMazeForageVision, 10x10 cells, 20 treats): 100 s episodes
+# (10,000 steps at ctrl_dt 0.01) with full resets, the privileged critic
+# vector (env_config.maze_critic_priv, stored as float16, width 264), 1024
+# envs, unroll 64, 32 SGD steps per rollout and the in-place replay add. Warm
+# start: transfer.graft_ff_checkpoint = the feed-forward maze arm
+# (maze/maze_gen1_prior_mlp) at 482.8M env steps (new rows zero-filled; the
+# startup gate is the GRAFT invariance line).
+#
+# Variant of mm_fm_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=full_maze_memory/<file name>
+defaults:
+  - mm_fm_ff_c3
+  - _self_
+
+env_config:
+  termination_criteria:
+    contact_termination: {margin: -0.002}
+train_config:
+  num_envs: 1024
+  num_timesteps: 150000000
+  max_replay_size: 2162688
+  sgd_steps_per_rollout: 32
+logging_config:
+  exp_name: mm_fmt_Dsoft_contact_ff
+  notes: "Ablation D with contact margin -0.002: a geom must sink at least 2 mm below the floor surface to end the episode. Otherwise mm_fmt_D_contact_ff."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/mm_fmt_Dsoft_contact_ff
+eval_render_config:
+  num_envs: 1024

@@ -1,0 +1,48 @@
+# @package _global_
+# The position-actuator from-scratch arm (maze_c1p_scratch_position) plus a
+# dense direction-agnostic speed reward (weight 5e-4, target_speed 0.5 m/s,
+# shaped as tent(|v_xy|) x upright, gated on min_torso_z). From-scratch pure
+# sparse fails for two different reasons, both rooted in this task having no
+# movement reward at all: with torque actuators the rat falls over at a fixed
+# early step; with position actuators it survives but lies splayed and immobile
+# (44 mm of travel in 1900 steps against a treat 0.428 m away at action RMS
+# 0.004). Both reach zero treats with the critic collapsed onto the zero
+# function, leaving MPO no advantage signal; the grafted arm escapes only
+# because its frozen decoder can already walk. The speed term saturates past
+# target_speed so treats remain the only improvable axis, and its per-episode
+# ceiling of 1.0 sits well under the grafted arm's ~3.4 treats. NOT a control
+# for the grafted arm any more: graft, actuator mode and reward all differ.
+#
+# Variant of maze_c1_scratch_rnn: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=maze/<file name>
+defaults:
+  - maze_c1_scratch_rnn
+  - _self_
+
+env_config:
+  # The single key that differs from the torque from-scratch arm. See the header.
+  torque_actuators: false
+  # SPARSE REGIME. The only reward is +1 the first time a treat is reached, so
+  # the undiscounted episode return IS the number of treats collected. It
+  # cannot be farmed: a collected treat is flagged in state.info['collected']
+  # and slid park_depth below the floor on the same step.
+  reward_terms:
+    # See the header for the sizing arithmetic and the failure modes that motivate
+    # it, and _speed_reward in tasks/rodent/maze_forage_vision.py for the term's
+    # shape.
+    speed:
+      weight: 5.0e-4
+      target_speed: 0.5
+logging_config:
+  exp_name: maze_c3_scratch_position_speed
+  notes: "The position-actuator from-scratch arm (maze_c1p_scratch_position) plus a dense direction-agnostic speed reward (weight 5e-4, target_speed 0.5 m/s, shaped as tent(|v_xy|) x upright, gated on min_torso_z). From-scratch pure sparse fails for two different reasons, both rooted in this task having no movement reward at all: with torque actuators the rat falls over at a fixed early step; with position actuators it survives but lies splayed and immobile (44 mm of travel in 1900 steps against a treat 0.428 m away at action RMS 0.004)."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir, for two independent reasons: (1) an FF param tree
+# cannot be restored into a recurrent one (the entry point raises a named
+# ValueError), and (2) a reused dir's wandb_state.json would silently resume
+# this arm into the old arm's wandb run.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/maze_c3_scratch_position_speed

@@ -1,0 +1,49 @@
+# @package _global_
+# Gen1 prior with LARGE GAPS: gap_length_range [0.03, 0.2] -> [0.03, 0.4],
+# otherwise the GRU gen1 prior arm (same frozen prior, same GRU(256) head, same
+# sparse reward, same 500M budget). RISK: the reward is gap_crossing_bonus only,
+# and gaps are drawn uniform(0.03, 0.4) iid per episode (run_gap.py has no gap-
+# width curriculum), so ~half of every corridor is wider than anything the
+# [0.03,0.2] arms solved. If the agent cannot clear the early gaps it earns
+# nothing and there is no gradient -- sparse tasks fail silently by never
+# starting. Watch the first eval gates: crossings/ep still ~0 by 60-80M means
+# the no-traction regime, which wants a narrower range (e.g. 0.03-0.3) or a
+# staged curriculum, not more steps.
+#
+# Variant of arm_r2_rnn_k50: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_r2_rnn_k50
+  - _self_
+
+env_config:
+  # LARGE-GAP VARIANT: gap_length_range max 0.2 -> 0.4. The corridor at
+  # [0.03,0.2] is solved by the gen1 prior, so the ceiling is not being probed.
+  # NOTE this is not only a sampling change: run_gap.py uses gap_length_range[1]
+  # as the platform REFERENCE SPACING and sizes the slide joints from it
+  # (max_cumulative = n_platforms * (max - min) = 20 * 0.37), so the arena
+  # geometry itself differs from the [0.03,0.2] arms.
+  gap_length_range: [0.03, 0.4]
+transfer:
+  # The "combined" prior, distilled over clip_set=all of the reference clips.
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260827_153154_576196  # gen1 prior
+  prior_checkpoint_step: 24  # gen1 prior latest step
+train_config:
+  # Budget: 500M env steps, which extends an initial 300M stop. This is safe to
+  # edit mid-run: the DMPO trainer resumes off checkpoint_dir contents, NOT the
+  # run_state config hash, and the entry point sets start_env_steps from
+  # ckpt_mgr.latest_step(), so num_timesteps is a TOTAL target -- relaunching
+  # after the 300M stop continues to 500M rather than training 500M more.
+  num_timesteps: 500_000_000
+logging_config:
+  exp_name: arm_gen1_prior_gap04
+  notes: "Gen1 prior with LARGE GAPS: gap_length_range [0.03, 0.2] -> [0.03, 0.4], otherwise the GRU gen1 prior arm (same frozen prior, same GRU(256) head, same sparse reward, same 500M budget). RISK: the reward is gap_crossing_bonus only, and gaps are drawn uniform(0.03, 0.4) iid per episode (run_gap.py has no gap-width curriculum), so ~half of every corridor is wider than anything the [0.03,0.2] arms solved. If the agent cannot clear the early gaps it earns nothing and there is no gradient -- sparse tasks fail silently by never starting."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir for a recurrent head: restoring an FF run's
+# checkpoints into the recurrent param tree fails (the entry point wraps that
+# failure in a pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_gen1_prior_gap04

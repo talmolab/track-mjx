@@ -1,0 +1,38 @@
+# @package _global_
+# The torque from-scratch recurrent arm (maze_c1_scratch_rnn) repeated with
+# POSITION actuators (env_config.torque_actuators false) -- the single key that
+# differs. Same from-scratch recurrent network (no prior, no decoder), same
+# widths, same PURE SPARSE reward, same 1B budget. With torque actuators a
+# policy emitting ~0 falls over and ends belly-up within ~50 steps, while the
+# nearest treat sits 0.78 m away and needs ~144 steps at 0.54 m/s: the reward is
+# unreachable inside the horizon, not merely sparse, so the critic is uniformly
+# zero and MPO has no advantage signal. Position servos (the walker XML natives:
+# general/affine-bias/dyntype-filter, which torque mode overwrites with a max-
+# force gain and zeroed bias) mean a policy emitting ~0 holds a default pose and
+# stands, so the horizon problem is fixed at its root WITHOUT touching the
+# reward and this stays the clean pure-sparse from-scratch control. Still two
+# differences against the grafted recurrent arm (graft AND actuator mode); the
+# clean pair is this arm against maze_c1_scratch_rnn.
+#
+# Variant of maze_c1_scratch_rnn: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=maze/<file name>
+defaults:
+  - maze_c1_scratch_rnn
+  - _self_
+
+env_config:
+  # The single key that differs from the torque from-scratch arm. See the header.
+  torque_actuators: false
+logging_config:
+  exp_name: maze_c1p_scratch_position
+  notes: "The torque from-scratch recurrent arm (maze_c1_scratch_rnn) repeated with POSITION actuators (env_config.torque_actuators false) -- the single key that differs. Same from-scratch recurrent network (no prior, no decoder), same widths, same PURE SPARSE reward, same 1B budget. With torque actuators a policy emitting ~0 falls over and ends belly-up within ~50 steps, while the nearest treat sits 0.78 m away and needs ~144 steps at 0.54 m/s: the reward is unreachable inside the horizon, not merely sparse, so the critic is uniformly zero and MPO has no advantage signal."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir, for two independent reasons: (1) an FF param tree
+# cannot be restored into a recurrent one (the entry point raises a named
+# ValueError), and (2) a reused dir's wandb_state.json would silently resume
+# this arm into the old arm's wandb run.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/maze_c1p_scratch_position

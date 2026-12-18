@@ -1,0 +1,38 @@
+# @package _global_
+# Generation-1 prior-swap arm: the recurrent-head recipe (GRU-256 head, K=50,
+# batch 512, pure sparse gap-crossing reward, C51 [0,50]x201, gamma 0.995) with
+# ONE factor changed -- the frozen prior is 260827_153154_576196
+# (PriorNetwork_24), the gen1 distillation, instead of the gen0 prior of the
+# p1_gen0_prior arm. Budget 500M steps. The seed spread on this recipe is ~0.5
+# crossings/ep, so both seeds are needed before any claim; read crossings/ep at
+# matched steps against the gen0 arms.
+#
+# Variant of arm_r2_rnn_k50: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_r2_rnn_k50
+  - _self_
+
+transfer:
+  # The "combined" prior, distilled over clip_set=all of the reference clips.
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260827_153154_576196  # gen1 prior
+  prior_checkpoint_step: 24  # gen1 prior latest step
+train_config:
+  # Budget: 500M env steps, which extends an initial 300M stop. This is safe to
+  # edit mid-run: the DMPO trainer resumes off checkpoint_dir contents, NOT the
+  # run_state config hash, and the entry point sets start_env_steps from
+  # ckpt_mgr.latest_step(), so num_timesteps is a TOTAL target -- relaunching
+  # after the 300M stop continues to 500M rather than training 500M more.
+  num_timesteps: 500_000_000
+logging_config:
+  exp_name: arm_gen1_prior
+  notes: "Generation-1 prior-swap arm: the recurrent-head recipe (GRU-256 head, K=50, batch 512, pure sparse gap-crossing reward, C51 [0,50]x201, gamma 0.995) with ONE factor changed -- the frozen prior is 260827_153154_576196 (PriorNetwork_24), the gen1 distillation, instead of the gen0 prior of the p1_gen0_prior arm. Budget 500M steps. The seed spread on this recipe is ~0.5 crossings/ep, so both seeds are needed before any claim; read crossings/ep at matched steps against the gen0 arms."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir for a recurrent head: restoring an FF run's
+# checkpoints into the recurrent param tree fails (the entry point wraps that
+# failure in a pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_gen1_prior

@@ -1,0 +1,26 @@
+# @package _global_
+# Noise sweep, pure sparse from step 0 (forward_velocity deleted, reward_anneal
+# off -- no lambda ever exists): vision_noise_std=0.5, 500M steps, eval every
+# 50M, seed 0. Warm-started from the final policy of the fast-anneal arm (11.33
+# crossings/ep); its warm-start hyperparameters are kept (critic_warmup 5000,
+# init_log_temperature 1.0, behavior_mix 1.0/10M/20M). The anneal is dropped
+# because it costs a large transient even at sigma=0 and the warm-start source
+# already ends pure sparse. Clean eye-image spatial contrast is 0.3192, so SNR =
+# 0.64. Functionally blind; noise exceeds signal and the clip saturates the
+# image. Single-factor in sigma; read it against the sigma=0.0 config.
+#
+# Variant of sweep_noise_sig_0.0_sparse_seed_0: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - sweep_noise_sig_0.0_sparse_seed_0
+  - _self_
+
+env_config:
+  # Per-step i.i.d. Gaussian on the rendered grayscale,
+  # v + sigma*N(0,1) clipped to [0,1]. Training AND eval.
+  vision_noise_std: 0.5
+logging_config:
+  exp_name: sweep_noise_sig_0.5_sparse_seed_0
+  notes: "Noise sweep, pure sparse from step 0 (forward_velocity deleted, reward_anneal off -- no lambda ever exists): vision_noise_std=0.5, 500M steps, eval every 50M, seed 0. Warm-started from the final policy of the fast-anneal arm (11.33 crossings/ep); its warm-start hyperparameters are kept (critic_warmup 5000, init_log_temperature 1.0, behavior_mix 1.0/10M/20M). The anneal is dropped because it costs a large transient even at sigma=0 and the warm-start source already ends pure sparse. Clean eye-image spatial contrast is 0.3192, so SNR = 0.64."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/sweep_noise_sig_0.5_sparse_seed_0

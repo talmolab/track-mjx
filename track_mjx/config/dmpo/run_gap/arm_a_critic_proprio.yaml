@@ -1,0 +1,47 @@
+# @package _global_
+# Single-factor arm: critic_use_proprio false -> true. The critic also sees the
+# 277-D proprioception vector (torso height and world z-axis, the two variables
+# of the `fallen` termination). Baseline is frozen_prior_vel08 with the
+# sigma_ball residual bound; 100M-step screen.
+#
+# Variant of frozen_prior_vel08: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - frozen_prior_vel08
+  - _self_
+
+network_config:
+  # ---- latent residual bound -------------------------------------------------
+  # The frozen decoder must only be evaluated inside its training domain, so the
+  # policy's displacement of the prior's latent is bounded rather than free. An
+  # unbounded residual drove z hundreds of sigma (Mahalanobis) off the prior
+  # manifold, with the decoder evaluated far outside its training domain.
+  #
+  # residual_mode:
+  #   "none"        unbounded residual -- kept only to reproduce that failure.
+  #   "tanh"        isotropic, scale in raw units (the PPO wrapper's behaviour).
+  #   "sigma_tanh"  z = prior_mean + residual_scale * sigma_prior(s) * tanh(raw).
+  #                 The imitation decoder was trained on z = mu(s) + sigma(s)*eps,
+  #                 eps ~ N(0,I), and the prior's logvar is fit by KL to that same
+  #                 encoder posterior, so `residual_scale * tanh(raw)` IS eps
+  #                 restricted to (-k, k): in-distribution by construction and
+  #                 correctly anisotropic, unlike a fixed +-1 box (the latent's
+  #                 per-dim scale is ~0.83 sigma and varies 12x across dims).
+  #                 k=2 covers 95.4% of the noise the decoder saw.
+  #   "sigma_ball"  constrains the JOINT radius ||eps|| <= r instead of each dim,
+  #                 which stops the policy exploiting the corners of the per-dim
+  #                 box (per-dim |eps| sits on the ceiling while ||eps|| exceeds
+  #                 the training radius). r is read off chi^2_16: 4.00 = median
+  #                 training radius, 5.13 = 95th percentile, 5.66 = 99th.
+  critic_use_proprio: true
+train_config:
+  num_timesteps: 100_000_000
+logging_config:
+  exp_name: arm_a_critic_proprio
+  notes: "Single-factor arm: critic_use_proprio false -> true. The critic also sees the 277-D proprioception vector (torso height and world z-axis, the two variables of the `fallen` termination). Baseline is frozen_prior_vel08 with the sigma_ball residual bound; 100M-step screen."
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_a_critic_proprio

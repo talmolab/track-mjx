@@ -1,0 +1,57 @@
+# @package _global_
+# 3M-step smoke of the FF + privileged-critic spout-maze arm in the T MAZE with
+# the inter-trial HOLD behind a striped start gate. NOT an experiment arm.
+# Equals _smoke_t_ff_c3.yaml with these deltas: env_config.hold_enabled true,
+# hold_min_s 1.0, hold_max_s 3.0 (hold uniform over 100-300 control steps, mean
+# 2 s), gate_boundaries [1] (the gate on the start|seg1 boundary, y = -2.125);
+# gate_open_steps / gate_thickness / gate_bar_width stay at their defaults (20
+# steps = 0.2 s, 0.03 m, 0.05 m bars); checkpoint_dir / exp_name / notes.
+# trial_timeout_steps 1500 (15 s) is counted from the gate release, not from the
+# teleport. eval_render_config.episode_length 3000 (a full 30 s episode), as in
+# _smoke_t_ff_c3.
+#
+# Variant of mm_l0a_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=spout_maze/<file name>
+defaults:
+  - mm_l0a_ff_c3
+  - _self_
+
+env_config:
+  # --- T maze : TMazeSpec defaults, listed for the record ---
+  maze_shape: "T"
+  t_corridor_width: 0.25
+  t_segment_length: 0.50
+  t_n_stem_segments: 5
+  t_arm_length: 0.6875
+  t_spout_offset: 0.10
+  t_wall_thickness: 0.05
+  t_entry_margin: 0.03
+  appear_distance: 0.70
+  trial_timeout_steps: 1500  # 15 s for T runs (Y arms keep 800)
+  # --- Inter-trial hold + striped start gate ---
+  hold_enabled: true
+  hold_min_s: 1.0
+  hold_max_s: 3.0
+  gate_boundaries: [1]
+  # --- Keep the eaten treat rendered through the dwell until the teleport ---
+  treat_visible_until_teleport: true
+train_config:
+  num_envs: 256
+  num_timesteps: 3_000_000
+  max_replay_size: 230_400
+  eval_every_steps: 1_000_000
+logging_config:
+  exp_name: _smoke_t_hold_ff_c3
+  notes: "3M-step smoke of the FF + privileged-critic spout-maze arm in the T MAZE with the inter-trial HOLD behind a striped start gate. NOT an experiment arm. Equals _smoke_t_ff_c3.yaml with these deltas: env_config.hold_enabled true, hold_min_s 1.0, hold_max_s 3.0 (hold uniform over 100-300 control steps, mean 2 s), gate_boundaries [1] (the gate on the start|seg1 boundary, y = -2.125); gate_open_steps / gate_thickness / gate_bar_width stay at their defaults (20 steps = 0.2 s, 0.03 m, 0.05 m bars); checkpoint_dir / exp_name / notes."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/_smoke_t_hold_ff_c3
+eval_render_config:
+  cameras:
+    # The panels are TRACKING cameras (centred on the rat, not on the maze), fovy 45 deg, 640x480:
+    # the visible half-height is ~0.414 * distance. From the start pose the far (top) wall is
+    # 2.55 m up the image and from an arm end the back wall is 2.68 m down, so the whole
+    # 1.625 x 2.75 m T stays in frame only from distance ~6.5 up. 4.0 would frame it from the
+    # maze centre but cut the junction and arms off from the start pose.
+    - {label: "top",   elevation: -90, azimuth: 90, distance: 7.0}
+    - {label: "close", elevation: -70, azimuth: 90, distance: 0.6}
+  episode_length: 3000  # a full 30 s episode for T runs

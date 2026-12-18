@@ -1,0 +1,41 @@
+# @package _global_
+# T-maze HOLD arm (lab T maze x2.5; inter-trial hold U[1,3] s behind a striped
+# gate at start|seg1; treat visible until teleport; trial timeout 15 s from
+# release). FF head + privileged critic on the T maze with the 1-3 s hold.
+# Memoryless control: must stay at ~0.5 on trials >= 1. Base: mm_l0a_ff_c3.yaml
+# (same graft, critic, learner); the T/hold keys are copied from
+# _smoke_t_hold_ff_c3.yaml.
+#
+# Variant of mm_l0a_ff_c3: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=spout_maze/<file name>
+defaults:
+  - mm_l0a_ff_c3
+  - _self_
+
+env_config:
+  # --- Y maze / trials: env defaults, listed for the record ---
+  maze_shape: "T"
+  t_corridor_width: 0.25
+  t_segment_length: 0.50
+  t_n_stem_segments: 5
+  t_arm_length: 0.6875
+  t_spout_offset: 0.10
+  t_wall_thickness: 0.05
+  t_entry_margin: 0.03
+  appear_distance: 0.70
+  hold_enabled: true
+  hold_min_s: 1.0
+  hold_max_s: 3.0
+  gate_boundaries: [1]
+  treat_visible_until_teleport: true
+  trial_timeout_steps: 1500
+logging_config:
+  exp_name: mm_thold_ff_c3
+  notes: "T-maze HOLD arm (lab T maze x2.5; inter-trial hold U[1,3] s behind a striped gate at start|seg1; treat visible until teleport; trial timeout 15 s from release). FF head + privileged critic on the T maze with the 1-3 s hold. Memoryless control: must stay at ~0.5 on trials >= 1. Base: mm_l0a_ff_c3.yaml (same graft, critic, learner); the T/hold keys are copied from _smoke_t_hold_ff_c3.yaml."
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/mm_thold_ff_c3
+eval_render_config:
+  cameras:
+    - {label: "top",   elevation: -90, azimuth: 90, distance: 7.0}
+    - {label: "close", elevation: -70, azimuth: 90, distance: 0.6}
+  episode_length: 3000

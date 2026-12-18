@@ -1,0 +1,145 @@
+# @package _global_
+# SINGLE GAP with a go/no-go reward, MLP head, gen1 prior. With 20 gaps drawn
+# uniform(0.03, 0.4) and a crossing-only reward, most gaps are uncrossable and
+# the agent has no reason to treat an uncrossable gap differently from a
+# crossable one: refusing correctly and dying both pay 0. Here there is one gap
+# per episode (n_platforms 20 -> 1) and failure costs something: +1.0
+# gap_crossing_bonus for clearing it, -0.5 termination_penalty for falling in;
+# decision boundary p* = c/(V+c) = 0.5/1.5 = 0.33. The deltas against the MLP
+# large-gap arm are n_platforms, the termination_penalty and the C51 support
+# (vmin/vmax). Same frozen gen1 prior, same MLP head, same 500M budget, same gap
+# range 0.03-0.4. NO WARM START IS POSSIBLE from the recurrent gen1 arm (an FF
+# policy tree cannot be grafted into a recurrent one; the entry point raises),
+# so locomotion, jumping AND discrimination are learned from scratch while the
+# penalty suppresses the exploration needed for the first two. Watch for the
+# absorbing 'never jump' policy: it earns exactly 0, is locally optimal and
+# produces no further learning signal.
+#
+# Variant of arm_m5_nstep20: this file lists only what differs from it.
+#
+# Entry point: python scripts/train_dmpo_highlvl_kl_anchor.py --config-name=run_gap/<file name>
+defaults:
+  - arm_m5_nstep20
+  - _self_
+
+env_config:
+  # LARGE GAPS: 0.2 -> 0.4, the same change as the GRU large-gap arm. Note
+  # run_gap.py uses gap_length_range[1] as the platform REFERENCE SPACING
+  # (max_cumulative = n_platforms * (max - min) = 20 * 0.37), so the arena
+  # geometry differs from the [0.03,0.2] arms -- not just the sampling.
+  gap_length_range: [0.03, 0.4]
+  # SINGLE GAP. n_platforms is the number of GAPS, not platforms: run_gap.py sets
+  # `self._n_gaps = n_platforms` and the start platform is a separate
+  # `platform_start_geom`. So 1 == one gap + one far platform.
+  n_platforms: 1
+  # SPARSE REGIME. forward_velocity is removed; the only reward is a +1 the step
+  # the agent clears a new gap. `weight: 1.0` is deliberate -- it makes the
+  # undiscounted episode return literally "gaps crossed", so
+  # `batch/mean_episode_reward` and `batch/gap_crossings_per_episode` are the same
+  # quantity and disagree only if something is miswired.
+  #
+  # The bonus cannot be farmed: run_gap.py keeps a high-water mark
+  # (`gaps_crossed = max(new, old)`), so rocking backward and forward over one
+  # boundary pays once. It does not fire spuriously at spawn either: counting the
+  # platforms already behind spawn_x=0.5 would give >= 1.0 crossings per episode
+  # from step 1, while the early crossing rate is ~0.04.
+  reward_terms:
+    # -0.5 for falling in. THIS IS THE WHOLE POINT OF THE ARM: with a
+    # crossing-only reward, "stop at the edge" and "jump and die" are both
+    # worth 0, so nothing rewards discrimination and attempting is weakly
+    # dominant at ANY success probability > 0. Making failure strictly worse
+    # than inaction creates a decision boundary at p* = c/(V+c) = 0.5/1.5 = 0.33:
+    # attempt only when success looks better than ~1-in-3.
+    #
+    # Fires on `terminations/any`, which the env base class computes as the OR over
+    # `termination_criteria` ONLY (fallen, nan_termination). Reaching the
+    # episode_length limit is truncation, NOT termination, so surviving to the
+    # end is NOT penalised -- the opposite would invert the entire incentive.
+    termination_penalty:
+      weight: 0.5
+transfer:
+  # The "combined" prior, distilled over clip_set=all of the reference clips.
+  prior_checkpoint_path: ${oc.env:DMPO_PRIOR_ROOT}/260827_153154_576196  # gen1 prior
+  # NO warm start -- doubly mandatory here: (a) this arm is
+  # pure-sparse-from-scratch; (b) an FF policy tree CANNOT be grafted into the
+  # recurrent one (the entry point raises a ValueError if this is set with
+  # policy_head_rnn).
+  warm_start_dmpo_checkpoint: null
+  prior_checkpoint_step: 24  # gen1 prior latest step
+train_config:
+  # Budget: 500M env steps, which extends an initial 300M stop. This is safe to
+  # edit mid-run: the DMPO trainer resumes off checkpoint_dir contents, NOT the
+  # run_state config hash, and the entry point sets start_env_steps from
+  # ckpt_mgr.latest_step(), so num_timesteps is a TOTAL target -- relaunching
+  # after the 300M stop continues to 500M rather than training 500M more.
+  num_timesteps: 500_000_000
+  # batch_size 512, NOT the feedforward baseline's 1024: it matches the MLP
+  # large-gap arm this one is derived from (see the header), so the deltas
+  # against that arm stay the ones listed there.
+  batch_size: 512
+  # Replay depth: 3.75 KB/transition (verify against the startup "Replay
+  # transition size" line). 2,355,200 = 1150 steps/env x 2048 envs = 23.0
+  # rollouts of history => ~8.2 GiB. Valid window starts per env:
+  # 1150 - 101 + 1 = 1050. Usable memory is bounded by buffer + full-leaf
+  # transients: 30 rollouts (3,072,000) fails XLA autotuning on rb.add's per-leaf
+  # transpose transient (f32[2048,1500,277] = 3.4 GB scratch), so ~85% of device
+  # memory is the practical ceiling.
+  max_replay_size: 2_355_200
+  # sequence_length == rnn_bptt_length + n_step, and with rnn_bptt_length=0 that
+  # is n_step + 1 = 101: the bootstrap state is read from observation[:, n]
+  # since next_observation is not stored.
+  sequence_length: 101
+  # sgd_steps_per_rollout pinned to 50 (the feedforward learner clock; K costs
+  # no memory: lax.scan over K).
+  sgd_steps_per_rollout: 50
+  # 0 selects the feedforward learner path (no stored recurrent state, no
+  # BPTT). >0 would require a recurrent policy head (policy_head_rnn), so it must
+  # be 0 for the FF head above -- the entry point raises on any mismatch.
+  rnn_bptt_length: 0
+  # n_step stays 100 (the return horizon).
+  n_step: 100
+  min_log_temperature: -7.0
+  # ---- Compressed replay (see DMPOConfig) --------------------------------
+  # next_observation dropped (observation[:, t+n] bootstraps) and vision stored
+  # uint8 (renderer unpacks 8-bit channels; error <=1/510). Sizing: see
+  # max_replay_size above.
+  store_next_observation: false
+  vision_uint8_storage: true
+  # No warm-start machinery: cold critic, no critic-only gate.
+  critic_warmup_sgd_steps: 0
+  # forward_velocity was deleted from reward_terms, so the env total already
+  # IS the sparse bonus: no anneal, stored == env reward.
+  reward_anneal_sparse_key: null
+  reward_anneal_env_steps: 0
+  # No behavior mixing.
+  behavior_mix_init: 0.0
+  behavior_mix_hold_env_steps: 0
+  behavior_mix_end_env_steps: 0
+  # ---- C51 support: [0,50]x201 (kept at the warm-start recipes' values) ------
+  # Support brackets the historical MIXED return; with the dense term gone
+  # vmax 50 is slack (nothing can exceed 20 undiscounted), which wastes atoms
+  # but cannot bias the mean the E-step reads. Kept for comparability with the
+  # warm-start recipes; 201 atoms -> delta=0.25 are known to fit in memory (501
+  # atoms are not).
+  # vmin 0.0 -> -1.0: with termination_penalty the return can be NEGATIVE, and a
+  # support starting at 0 cannot represent -0.5 at all -- the critic would
+  # silently clamp the penalty to zero and the arm would be the old
+  # crossing-only task wearing a new config. vmax 50 -> 2.0 because a single
+  # gap caps the undiscounted return at +1.0 (was 20 crossings); keeping 50
+  # would put the entire live range inside ~4 atoms.
+  vmin: -1.0
+  vmax: 2.0
+  num_atoms: 201
+logging_config:
+  exp_name: arm_gen1_singlegap_mlp
+  notes: "SINGLE GAP with a go/no-go reward, MLP head, gen1 prior. With 20 gaps drawn uniform(0.03, 0.4) and a crossing-only reward, most gaps are uncrossable and the agent has no reason to treat an uncrossable gap differently from a crossable one: refusing correctly and dying both pay 0. Here there is one gap per episode (n_platforms 20 -> 1) and failure costs something: +1.0 gap_crossing_bonus for clearing it, -0.5 termination_penalty for falling in; decision boundary p* = c/(V+c) = 0.5/1.5 = 0.33."
+wrappers:
+  info_reset_on_done: true
+# Anchored at DMPO_CKPT_ROOT (default ./dmpo_checkpoints). Set DMPO_CKPT_ROOT to
+# an absolute path: a relative path resolves against the launch directory, so a
+# launch from the wrong directory writes to an empty dir, finds 0 checkpoint
+# steps, skips auto-resume and exits early.
+# Must also be a fresh dir: restoring checkpoints saved with a different
+# policy-head architecture fails (the entry point wraps that failure in a
+# pointed error).
+checkpoint_dir: ${oc.env:DMPO_CKPT_ROOT,dmpo_checkpoints}/arm_gen1_singlegap_mlp
